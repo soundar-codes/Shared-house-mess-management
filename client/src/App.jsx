@@ -15,6 +15,9 @@ import HouseInfo from './pages/HouseInfo';
 import Settings from './pages/Settings';
 import Admin from './pages/Admin';
 import WhatsAppCenter from './pages/WhatsAppCenter';
+import Expenses from './pages/Expenses';
+import Pantry from './pages/Pantry';
+import Analytics from './pages/Analytics';
 import Login from './pages/Login';
 import ProtectedRoute from './components/ProtectedRoute';
 import { AuthProvider } from './contexts/AuthContext';
@@ -43,6 +46,9 @@ function App() {
               <Route path="chores" element={<Chores />} />
               <Route path="notifications" element={<Notifications />} />
               <Route path="house-info" element={<HouseInfo />} />
+              <Route path="expenses" element={<Expenses />} />
+              <Route path="pantry" element={<Pantry />} />
+              <Route path="analytics" element={<Analytics />} />
               <Route path="settings" element={<Settings />} />
               <Route path="admin" element={<Admin />} />
               <Route path="whatsapp" element={<WhatsAppCenter />} />

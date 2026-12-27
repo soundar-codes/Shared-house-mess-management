@@ -1,0 +1,19 @@
+{
+  "name": "Shared House Mess Management",
+  "short_name": "Shared House",
+  "description": "Shared house mess attendance, billing, expenses, chores, and household notifications.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0f172a",
+  "theme_color": "#2563eb",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

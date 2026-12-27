@@ -1,6 +1,7 @@
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
+const rateLimit = require('express-rate-limit');
 const cookieParser = require('cookie-parser');
 const dotenv = require('dotenv');
 
@@ -38,6 +39,17 @@ app.use(cors({
 app.use(express.json({ limit: '100kb' }));
 app.use(cookieParser());
 
+// Rate limiting on auth login to prevent brute-force attacks (disabled in test env to avoid flaking rapid test logins)
+if (process.env.NODE_ENV !== 'test') {
+  const authLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 60,
+    standardHeaders: true,
+    legacyHeaders: false
+  });
+  app.use('/api/v1/auth/login', authLimiter);
+}
+
 // Routes
 app.get('/api/v1/health', (req, res) => {
   res.status(200).json({
@@ -72,6 +84,18 @@ app.use('/api/v1/cron', cronRoutes);
 
 const whatsappRoutes = require('./routes/whatsapp');
 app.use('/api/v1/whatsapp', whatsappRoutes);
+
+const expenseRoutes = require('./routes/expenses');
+app.use('/api/v1/expenses', expenseRoutes);
+
+const pantryRoutes = require('./routes/pantry');
+app.use('/api/v1/pantry', pantryRoutes);
+
+const analyticsRoutes = require('./routes/analytics');
+app.use('/api/v1/analytics', analyticsRoutes);
+
+const menuRoutes = require('./routes/menus');
+app.use('/api/v1/menus', menuRoutes);
 
 // Handle unknown routes
 app.use((req, res, next) => {

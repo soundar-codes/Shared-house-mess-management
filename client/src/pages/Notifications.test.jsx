@@ -1,7 +1,9 @@
 import React from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import Notifications from './Notifications';
 import * as NotificationContextModule from '../contexts/NotificationContext';
+import * as AuthContextModule from '../contexts/AuthContext';
 
 describe('Notifications Page', () => {
   const mockFetchNotifications = vi.fn();
@@ -23,11 +25,19 @@ describe('Notifications Page', () => {
   });
 
   const renderNotifications = (contextOverrides = {}) => {
+    vi.spyOn(AuthContextModule, 'useAuth').mockReturnValue({
+      user: { id: 'user_sanjay', name: 'Sanjay', role: 'MEMBER', householdId: 1 },
+      isAuthenticated: true
+    });
     vi.spyOn(NotificationContextModule, 'useNotifications').mockReturnValue({
       ...defaultMockContext,
       ...contextOverrides
     });
-    return render(<Notifications />);
+    return render(
+      <MemoryRouter>
+        <Notifications />
+      </MemoryRouter>
+    );
   };
 
   it('renders empty state when there are no notifications', () => {

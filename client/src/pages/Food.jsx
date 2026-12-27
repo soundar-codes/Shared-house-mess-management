@@ -3,6 +3,7 @@ import PageHeader from '../components/PageHeader';
 import Card from '../components/Card';
 import Button from '../components/Button';
 import Badge from '../components/Badge';
+import DailyMenuPanel from '../components/DailyMenuPanel';
 import WhatsAppNotificationModal from '../components/WhatsAppNotificationModal';
 import { AFFECTED_MEAL_OPTIONS } from '../utils/whatsappClientUtils';
 import { getKolkataDateString, getNextDayString, getFoodActionState } from '../utils/foodRules';
@@ -460,6 +461,8 @@ export default function Food() {
         title="Food" 
         description="Manage your daily food requirement and cancellations." 
       />
+
+      <DailyMenuPanel />
 
       <div className="food-grid">
         <div className="food-main">
