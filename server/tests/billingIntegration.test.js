@@ -523,6 +523,9 @@ describe('Billing API Integration (Real PostgreSQL)', () => {
         });
 
         it('admin can set and edit member mess service start dates, while members cannot', async () => {
+            jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+            jest.setSystemTime(new Date('2026-10-20T06:00:00Z'));
+            try {
             // Member attempts to update start date -> 403 Forbidden
             const memberRes = await request(app)
                 .patch(`/api/v1/billing/members/${member1Id}/mess-start-date`)
@@ -562,6 +565,9 @@ describe('Billing API Integration (Real PostgreSQL)', () => {
             expect(m2.currentCycle.periodStart).toBe('2026-10-15');
             expect(m2.currentCycle.periodEnd).toBe('2026-11-15');
             expect(m2.currentCycle.nextBillingDate).toBe('2026-11-15');
+            } finally {
+                jest.useRealTimers();
+            }
         });
 
         it('calculates custom billing cycles with start-inclusive, end-exclusive interval and integrates food cancellations', async () => {

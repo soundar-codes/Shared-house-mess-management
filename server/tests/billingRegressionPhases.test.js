@@ -276,9 +276,16 @@ describe('Phase 11 — Automatic Billing, Date Boundaries, and Data Integrity Re
         expect(rajCycle.nextBillingDate).toBe('2026-11-12');
 
         // Fetch /api/v1/billing/members/cycles as Raj
-        const res = await request(app)
-            .get('/api/v1/billing/members/cycles')
-            .set('Cookie', rajCookie);
+        jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+        jest.setSystemTime(new Date('2026-10-20T06:00:00Z'));
+        let res;
+        try {
+            res = await request(app)
+                .get('/api/v1/billing/members/cycles')
+                .set('Cookie', rajCookie);
+        } finally {
+            jest.useRealTimers();
+        }
 
         expect(res.status).toBe(200);
         expect(res.body.members).toHaveLength(1);

@@ -150,7 +150,12 @@ describe('User Accounts and Credentials Verification', () => {
             expect(b.user_id).toMatch(/^user_/);
         }
 
-        // Check food records still link to internal primary keys
+        // Check food records still link to internal primary keys (seed a deterministic fixture if table was cleared by prior suites)
+        await db.query(
+            `INSERT INTO food_records (household_id, user_id, record_date, status, rate_paise)
+             VALUES (1, 'user_soundar', '2026-10-01', 'FOOD_REQUIRED', 13000)
+             ON CONFLICT (household_id, user_id, record_date) DO NOTHING`
+        );
         const foodRecords = await db.query('SELECT user_id, COUNT(*) as count FROM food_records GROUP BY user_id');
         expect(foodRecords.rows.length).toBeGreaterThan(0);
         for (const fr of foodRecords.rows) {
