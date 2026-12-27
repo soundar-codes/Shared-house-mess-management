@@ -86,9 +86,9 @@ async function getMonthlyUnavailable(req, res, next) {
 async function declareUnavailable(req, res, next) {
     try {
         const { householdId } = req.user;
-        const { date, reason } = req.body;
+        const { date, reason, affectedMeals } = req.body;
 
-        const declaration = await foodService.declareMessUnavailable(householdId, date, reason, req.user);
+        const declaration = await foodService.declareMessUnavailable(householdId, date, reason, req.user, { affectedMeals });
         res.status(201).json({ declaration });
     } catch (err) {
         next(err);
@@ -158,10 +158,30 @@ async function getLeaves(req, res, next) {
 async function createLeave(req, res, next) {
     try {
         const { householdId } = req.user;
-        const { userIds, startDate, endDate, reason } = req.body;
+        const { userIds, startDate, endDate, reason, affectedMeals } = req.body;
 
-        const result = await foodService.createMemberLeave(householdId, { userIds, startDate, endDate, reason }, req.user);
+        const result = await foodService.createMemberLeave(householdId, { userIds, startDate, endDate, reason, affectedMeals }, req.user);
         res.status(201).json(result);
+    } catch (err) {
+        next(err);
+    }
+}
+
+async function updateLeave(req, res, next) {
+    try {
+        const { householdId } = req.user;
+        const { id } = req.params;
+        if (!/^\d+$/.test(String(id || '').trim())) {
+            return res.status(400).json({ error: { message: 'Invalid leave ID', status: 400 } });
+        }
+        const leaveId = parseInt(id, 10);
+        if (leaveId <= 0) {
+            return res.status(400).json({ error: { message: 'Invalid leave ID', status: 400 } });
+        }
+        const { startDate, endDate, reason, affectedMeals } = req.body;
+
+        const result = await foodService.updateMemberLeave(householdId, leaveId, { startDate, endDate, reason, affectedMeals }, req.user);
+        res.status(200).json(result);
     } catch (err) {
         next(err);
     }
@@ -171,9 +191,16 @@ async function cancelLeave(req, res, next) {
     try {
         const { householdId } = req.user;
         const { id } = req.params;
-        const { reason } = req.body;
+        if (!/^\d+$/.test(String(id || '').trim())) {
+            return res.status(400).json({ error: { message: 'Invalid leave ID', status: 400 } });
+        }
+        const leaveId = parseInt(id, 10);
+        if (leaveId <= 0) {
+            return res.status(400).json({ error: { message: 'Invalid leave ID', status: 400 } });
+        }
+        const { reason } = req.body || {};
 
-        const result = await foodService.cancelMemberLeave(householdId, parseInt(id, 10), reason, req.user);
+        const result = await foodService.cancelMemberLeave(householdId, leaveId, reason, req.user);
         res.status(200).json(result);
     } catch (err) {
         next(err);
@@ -192,5 +219,6 @@ module.exports = {
     adminBulkAttendance,
     getLeaves,
     createLeave,
+    updateLeave,
     cancelLeave
 };

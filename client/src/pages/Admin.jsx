@@ -1,8 +1,11 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
 import Card from '../components/Card';
 import Button from '../components/Button';
 import Badge from '../components/Badge';
+import WhatsAppNotificationModal from '../components/WhatsAppNotificationModal';
+import { AFFECTED_MEAL_OPTIONS } from '../utils/whatsappClientUtils';
 import { useAuth } from '../contexts/AuthContext';
 import { apiFetch } from '../services/apiClient';
 import './Admin.css';
@@ -46,9 +49,12 @@ export default function Admin() {
     userId: 'ALL',
     startDate: '2026-10-15',
     endDate: '2026-10-21',
-    reason: 'Household Long Leave'
+    reason: 'Household Long Leave',
+    affectedMeals: 'all'
   });
   const [leavesList, setLeavesList] = useState([]);
+  const [editingLeave, setEditingLeave] = useState(null);
+  const [whatsappModalNotifications, setWhatsappModalNotifications] = useState([]);
 
   // Attendance Editing Modal for Admin
   const [editingAttendance, setEditingAttendance] = useState(null);
@@ -57,7 +63,9 @@ export default function Admin() {
 
   // Member Management Modals
   const [showAddMemberModal, setShowAddMemberModal] = useState(false);
-  const [newMemberForm, setNewMemberForm] = useState({ userId: '', name: '', password: '', role: 'MEMBER', messStartDate: '' });
+  const [newMemberForm, setNewMemberForm] = useState({ userId: '', name: '', password: '', role: 'MEMBER', messStartDate: '', whatsappPhone: '' });
+  const [editingPhoneMember, setEditingPhoneMember] = useState(null);
+  const [phoneEditValue, setPhoneEditValue] = useState('');
 
   // Settings Form state
   const [settingsForm, setSettingsForm] = useState({
@@ -220,7 +228,30 @@ export default function Admin() {
       }
       setMessage(`Member '${newMemberForm.name}' added successfully.`);
       setShowAddMemberModal(false);
-      setNewMemberForm({ userId: '', name: '', password: '', role: 'MEMBER', messStartDate: '' });
+      setNewMemberForm({ userId: '', name: '', password: '', role: 'MEMBER', messStartDate: '', whatsappPhone: '' });
+      fetchMembers();
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const handleSaveMemberPhone = async (e) => {
+    e.preventDefault();
+    if (!editingPhoneMember) return;
+    setMessage(null);
+    setError(null);
+    try {
+      const res = await apiFetch(`/api/v1/whatsapp/members/${editingPhoneMember.id}/phone`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ whatsappPhone: phoneEditValue })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error?.message || 'Failed to update WhatsApp phone number');
+      }
+      setMessage(`Updated WhatsApp number for '${editingPhoneMember.name}'.`);
+      setEditingPhoneMember(null);
       fetchMembers();
     } catch (err) {
       setError(err.message);
@@ -283,7 +314,8 @@ export default function Admin() {
         userIds: leaveForm.userId === 'ALL' ? 'ALL' : [leaveForm.userId],
         startDate: leaveForm.startDate,
         endDate: leaveForm.endDate,
-        reason: leaveForm.reason
+        reason: leaveForm.reason,
+        affectedMeals: leaveForm.affectedMeals
       };
       const res = await apiFetch('/api/v1/food/leaves', {
         method: 'POST',
@@ -294,7 +326,47 @@ export default function Admin() {
         const errData = await res.json();
         throw new Error(errData.error?.message || 'Failed to schedule leave');
       }
-      setMessage('Leave period successfully created. Normal food tracking resumes the day after end date.');
+      const data = await res.json();
+      const bulkCount = data.whatsappNotifications?.length || 0;
+      setMessage(
+        'Leave period successfully created. Normal food tracking resumes the day after end date.' +
+        (bulkCount > 1 ? ` Prepared ${bulkCount} WhatsApp notifications (review each below or in WhatsApp Center).` : '')
+      );
+      if (bulkCount > 0) {
+        setWhatsappModalNotifications(data.whatsappNotifications);
+      }
+      fetchAttendance();
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const handleUpdateLeave = async (e) => {
+    e.preventDefault();
+    if (!editingLeave) return;
+    setMessage(null);
+    setError(null);
+    try {
+      const res = await apiFetch(`/api/v1/food/leaves/${editingLeave.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          startDate: editingLeave.startDate,
+          endDate: editingLeave.endDate,
+          reason: editingLeave.reason,
+          affectedMeals: editingLeave.affectedMeals
+        })
+      });
+      if (!res.ok) {
+        const errData = await res.json();
+        throw new Error(errData.error?.message || 'Failed to update leave');
+      }
+      const data = await res.json();
+      setEditingLeave(null);
+      setMessage('Leave period updated successfully.');
+      if (data.whatsappNotification) {
+        setWhatsappModalNotifications([data.whatsappNotification]);
+      }
       fetchAttendance();
     } catch (err) {
       setError(err.message);
@@ -314,7 +386,11 @@ export default function Admin() {
         const errData = await res.json();
         throw new Error(errData.error?.message || 'Failed to cancel leave');
       }
+      const data = await res.json();
       setMessage('Leave period cancelled. Existing cancelled attendance records were preserved.');
+      if (data.whatsappNotification) {
+        setWhatsappModalNotifications([data.whatsappNotification]);
+      }
       fetchAttendance();
     } catch (err) {
       setError(err.message);
@@ -491,13 +567,18 @@ export default function Admin() {
           {/* TAB 2: MEMBERS */}
           {activeTab === 'members' && (
             <Card title="👥 Member Account & Billing Cycle Management">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
                 <p style={{ margin: 0, fontSize: '0.875rem', color: '#6b7280' }}>
-                  Manage account status, assign/revoke admin roles, and view individual mess start dates.
+                  Manage account status, assign/revoke admin roles, WhatsApp phone numbers, and mess start dates.
                 </p>
-                <Button variant="primary" size="sm" onClick={() => setShowAddMemberModal(true)}>
-                  + Add Member
-                </Button>
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <Link to="/whatsapp">
+                    <Button variant="secondary" size="sm">💬 WhatsApp Center</Button>
+                  </Link>
+                  <Button variant="primary" size="sm" onClick={() => setShowAddMemberModal(true)}>
+                    + Add Member
+                  </Button>
+                </div>
               </div>
 
               <div className="table-responsive">
@@ -505,6 +586,7 @@ export default function Admin() {
                   <thead>
                     <tr>
                       <th>Name / ID</th>
+                      <th>WhatsApp Phone</th>
                       <th>Role</th>
                       <th>Status</th>
                       <th>Mess Start Date</th>
@@ -522,6 +604,13 @@ export default function Admin() {
                           <div style={{ fontSize: '0.75rem', color: '#6b7280' }}>{m.id}</div>
                         </td>
                         <td>
+                          {m.whatsappPhone ? (
+                            <Badge variant="success">{m.whatsappPhone}</Badge>
+                          ) : (
+                            <Badge variant="danger">Missing Number</Badge>
+                          )}
+                        </td>
+                        <td>
                           <Badge variant={m.role === 'ADMIN' ? 'primary' : 'secondary'}>{m.role}</Badge>
                         </td>
                         <td>
@@ -536,7 +625,17 @@ export default function Admin() {
                           ₹{(m.financials.balancePaise / 100).toFixed(2)}
                         </td>
                         <td>
-                          <div style={{ display: 'flex', gap: '0.5rem' }}>
+                          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => {
+                                setEditingPhoneMember(m);
+                                setPhoneEditValue(m.whatsappPhone || '');
+                              }}
+                            >
+                              {m.whatsappPhone ? 'Edit Phone' : 'Add Phone'}
+                            </Button>
                             <Button variant="secondary" size="sm" onClick={() => handleRoleToggle(m)}>
                               {m.role === 'ADMIN' ? 'Demote to Member' : 'Promote to Admin'}
                             </Button>
@@ -702,6 +801,18 @@ export default function Admin() {
                       />
                     </div>
                     <div>
+                      <label className="form-label">Affected Meals:</label>
+                      <select
+                        className="form-input"
+                        value={leaveForm.affectedMeals}
+                        onChange={(e) => setLeaveForm(prev => ({ ...prev, affectedMeals: e.target.value }))}
+                      >
+                        {AFFECTED_MEAL_OPTIONS.map(opt => (
+                          <option key={opt.value} value={opt.value}>{opt.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
                       <label className="form-label">Reason:</label>
                       <input
                         type="text"
@@ -741,9 +852,25 @@ export default function Admin() {
                             <td><Badge variant={l.status === 'ACTIVE' ? 'warning' : 'secondary'}>{l.status}</Badge></td>
                             <td>
                               {l.status === 'ACTIVE' ? (
-                                <Button variant="danger" size="sm" onClick={() => handleCancelLeave(l.id)}>
-                                  Cancel Leave
-                                </Button>
+                                <div style={{ display: 'flex', gap: '0.4rem' }}>
+                                  <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    onClick={() => setEditingLeave({
+                                      id: l.id,
+                                      memberName: l.user_name || l.user_id,
+                                      startDate: l.start_date,
+                                      endDate: l.end_date,
+                                      reason: l.reason || '',
+                                      affectedMeals: l.affected_meals || 'all'
+                                    })}
+                                  >
+                                    Edit
+                                  </Button>
+                                  <Button variant="danger" size="sm" onClick={() => handleCancelLeave(l.id)}>
+                                    Cancel Leave
+                                  </Button>
+                                </div>
                               ) : (
                                 <span style={{ color: '#9ca3af', fontSize: '0.8rem' }}>Cancelled</span>
                               )}
@@ -1049,6 +1176,16 @@ export default function Admin() {
                   <option value="ADMIN">ADMIN</option>
                 </select>
               </div>
+              <div className="form-group mb-2">
+                <label className="form-label">WhatsApp Phone (+91 optional):</label>
+                <input
+                  type="tel"
+                  className="form-input"
+                  placeholder="+91 98765 43210"
+                  value={newMemberForm.whatsappPhone}
+                  onChange={(e) => setNewMemberForm(prev => ({ ...prev, whatsappPhone: e.target.value }))}
+                />
+              </div>
               <div className="form-group mb-4">
                 <label className="form-label">Mess Start Date (optional):</label>
                 <input
@@ -1120,6 +1257,104 @@ export default function Admin() {
             </form>
           </div>
         </div>
+      )}
+
+      {/* Edit Member WhatsApp Phone Modal */}
+      {editingPhoneMember && (
+        <div className="modal-backdrop">
+          <div className="modal-content">
+            <h3 style={{ marginTop: 0 }}>WhatsApp Phone: {editingPhoneMember.name}</h3>
+            <form onSubmit={handleSaveMemberPhone}>
+              <div className="form-group mb-3">
+                <label className="form-label">Indian WhatsApp Number (+91)</label>
+                <input
+                  type="tel"
+                  className="form-input"
+                  placeholder="+91 98765 43210"
+                  value={phoneEditValue}
+                  onChange={(e) => setPhoneEditValue(e.target.value)}
+                />
+                <small style={{ color: '#6b7280' }}>Leave blank to clear phone number.</small>
+              </div>
+              <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
+                <Button type="button" variant="secondary" onClick={() => setEditingPhoneMember(null)}>
+                  Cancel
+                </Button>
+                <Button type="submit" variant="primary">Save Phone Number</Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Leave Modal */}
+      {editingLeave && (
+        <div className="modal-backdrop">
+          <div className="modal-content">
+            <h3 style={{ marginTop: 0 }}>Edit Leave: {editingLeave.memberName}</h3>
+            <form onSubmit={handleUpdateLeave}>
+              <div className="form-group mb-2">
+                <label className="form-label">Start Date</label>
+                <input
+                  type="date"
+                  className="form-input"
+                  value={editingLeave.startDate}
+                  onChange={(e) => setEditingLeave(prev => ({ ...prev, startDate: e.target.value }))}
+                  required
+                />
+              </div>
+              <div className="form-group mb-2">
+                <label className="form-label">End Date (Inclusive)</label>
+                <input
+                  type="date"
+                  className="form-input"
+                  value={editingLeave.endDate}
+                  onChange={(e) => setEditingLeave(prev => ({ ...prev, endDate: e.target.value }))}
+                  required
+                />
+              </div>
+              <div className="form-group mb-2">
+                <label className="form-label">Affected Meals</label>
+                <select
+                  className="form-input"
+                  value={editingLeave.affectedMeals}
+                  onChange={(e) => setEditingLeave(prev => ({ ...prev, affectedMeals: e.target.value }))}
+                >
+                  {AFFECTED_MEAL_OPTIONS.map(opt => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-group mb-4">
+                <label className="form-label">Reason</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  value={editingLeave.reason}
+                  onChange={(e) => setEditingLeave(prev => ({ ...prev, reason: e.target.value }))}
+                />
+              </div>
+              <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
+                <Button type="button" variant="secondary" onClick={() => setEditingLeave(null)}>
+                  Cancel
+                </Button>
+                <Button type="submit" variant="primary">Save Leave Changes</Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {whatsappModalNotifications.length > 0 && (
+        <WhatsAppNotificationModal
+          notificationsList={whatsappModalNotifications}
+          onClose={() => setWhatsappModalNotifications([])}
+          onUpdated={(updated) => {
+            setWhatsappModalNotifications(prev =>
+              prev.map(item => (item.id === updated.id ? updated : item))
+            );
+          }}
+        />
       )}
     </div>
   );

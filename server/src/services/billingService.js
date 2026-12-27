@@ -6,6 +6,7 @@ const {
     getCurrentBillingCycle, 
     getDatesInInterval 
 } = require('../utils/dateUtils');
+const whatsappService = require('./whatsappService');
 
 /**
  * Returns all configured food rates for a household.
@@ -820,6 +821,17 @@ async function recordPayment(householdId, billId, { amountPaise, idempotencyKey,
         );
 
         await client.query('COMMIT');
+
+        let whatsappNotification = null;
+        try {
+            if (newPayment.status === 'VALID') {
+                whatsappNotification = await whatsappService.preparePaymentNotification(householdId, newPayment.id, actingUser);
+            }
+        } catch (waErr) {
+            // Non-fatal: payment succeeded and must remain committed even if WhatsApp preparation fails
+            console.error('WhatsApp payment notification prep skipped:', waErr.message);
+        }
+
         return {
             id: newPayment.id,
             billId: newPayment.bill_id,
@@ -827,7 +839,8 @@ async function recordPayment(householdId, billId, { amountPaise, idempotencyKey,
             idempotencyKey: newPayment.idempotency_key,
             status: newPayment.status,
             createdAt: newPayment.created_at,
-            isIdempotentReplay: false
+            isIdempotentReplay: false,
+            whatsappNotification
         };
     } catch (err) {
         await client.query('ROLLBACK');

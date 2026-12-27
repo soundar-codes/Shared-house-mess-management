@@ -14,6 +14,7 @@ import Notifications from './pages/Notifications';
 import HouseInfo from './pages/HouseInfo';
 import Settings from './pages/Settings';
 import Admin from './pages/Admin';
+import WhatsAppCenter from './pages/WhatsAppCenter';
 import Login from './pages/Login';
 import ProtectedRoute from './components/ProtectedRoute';
 import { AuthProvider } from './contexts/AuthContext';
@@ -44,6 +45,7 @@ function App() {
               <Route path="house-info" element={<HouseInfo />} />
               <Route path="settings" element={<Settings />} />
               <Route path="admin" element={<Admin />} />
+              <Route path="whatsapp" element={<WhatsAppCenter />} />
             </Route>
           </Routes>
         </BrowserRouter>

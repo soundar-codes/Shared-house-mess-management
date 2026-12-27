@@ -70,6 +70,9 @@ app.use('/api/v1/household', householdRoutes);
 const cronRoutes = require('./routes/cron');
 app.use('/api/v1/cron', cronRoutes);
 
+const whatsappRoutes = require('./routes/whatsapp');
+app.use('/api/v1/whatsapp', whatsappRoutes);
+
 // Handle unknown routes
 app.use((req, res, next) => {
   res.status(404).json({

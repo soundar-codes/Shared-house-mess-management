@@ -31,7 +31,12 @@ export default function AppLayout() {
 
   const filteredNavItems = [
     ...navItems,
-    ...(user?.role === 'ADMIN' ? [{ path: '/admin', label: 'Admin Portal', icon: '🛠️' }] : [])
+    ...(user?.role === 'ADMIN'
+      ? [
+          { path: '/whatsapp', label: 'WhatsApp Center', icon: '💬' },
+          { path: '/admin', label: 'Admin Portal', icon: '🛠️' }
+        ]
+      : [])
   ];
 
   return (

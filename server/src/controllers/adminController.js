@@ -24,8 +24,8 @@ async function getMembers(req, res, next) {
 async function createMember(req, res, next) {
     try {
         const { householdId } = req.user;
-        const { userId, name, password, role, messStartDate } = req.body;
-        const newMember = await adminService.createHouseholdMember(householdId, { userId, name, password, role, messStartDate }, req.user);
+        const { userId, name, password, role, messStartDate, whatsappPhone } = req.body;
+        const newMember = await adminService.createHouseholdMember(householdId, { userId, name, password, role, messStartDate, whatsappPhone }, req.user);
         res.status(201).json({ member: newMember });
     } catch (err) {
         next(err);
@@ -36,8 +36,8 @@ async function updateMember(req, res, next) {
     try {
         const { householdId } = req.user;
         const { userId } = req.params;
-        const { role, isActive, reason } = req.body;
-        const updated = await adminService.updateMemberAccount(householdId, userId, { role, isActive, reason }, req.user);
+        const { role, isActive, reason, whatsappPhone } = req.body;
+        const updated = await adminService.updateMemberAccount(householdId, userId, { role, isActive, reason, whatsappPhone }, req.user);
         res.status(200).json({ member: updated });
     } catch (err) {
         next(err);

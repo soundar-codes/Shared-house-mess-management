@@ -2,6 +2,8 @@ const crypto = require('crypto');
 const db = require('../utils/db');
 const { getMonthBoundaries } = require('../utils/dateUtils');
 const notificationService = require('./notificationService');
+const whatsappService = require('./whatsappService');
+const { normalizeAffectedMeals } = require('../utils/whatsappUtils');
 
 async function getActiveFoodConfig(householdId) {
     const res = await db.query(
@@ -26,7 +28,7 @@ async function getActiveMessUnavailability(householdId, yearMonth, client = db) 
     const { startDate, endDate } = getMonthBoundaries(yearMonth);
     const res = await client.query(
         `SELECT id, household_id, TO_CHAR(declaration_date, 'YYYY-MM-DD') as declaration_date,
-                reason, declared_by, status, created_at, updated_at
+                reason, declared_by, status, COALESCE(affected_meals, 'all') as affected_meals, created_at, updated_at
          FROM mess_unavailability_declarations
          WHERE household_id = $1 AND status = 'ACTIVE'
          AND declaration_date >= $2 AND declaration_date <= $3
@@ -40,6 +42,7 @@ async function getActiveMessUnavailability(householdId, yearMonth, client = db) 
         reason: r.reason,
         declaredBy: r.declared_by,
         status: r.status,
+        affectedMeals: r.affected_meals || 'all',
         createdAt: r.created_at,
         updatedAt: r.updated_at
     }));
@@ -63,7 +66,7 @@ async function isDateMessUnavailable(householdId, dateStr, client = db) {
  * Declare food unavailable for the mess on a date (Admin only).
  * Past dates, today, and future dates are all allowed.
  */
-async function declareMessUnavailable(householdId, dateStr, reason, actingUser) {
+async function declareMessUnavailable(householdId, dateStr, reason, actingUser, options = {}) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
         const error = new Error('Valid date (YYYY-MM-DD) is required');
         error.status = 400;
@@ -77,6 +80,7 @@ async function declareMessUnavailable(householdId, dateStr, reason, actingUser) 
     }
 
     const trimmedReason = reason.trim();
+    const { storageValue: affectedMeals } = normalizeAffectedMeals(options.affectedMeals);
     const client = await db.pool.connect();
     try {
         await client.query('BEGIN');
@@ -98,11 +102,11 @@ async function declareMessUnavailable(householdId, dateStr, reason, actingUser) 
         // Insert new ACTIVE declaration
         const insertRes = await client.query(
             `INSERT INTO mess_unavailability_declarations 
-                (household_id, declaration_date, reason, declared_by, status)
-             VALUES ($1, $2, $3, $4, 'ACTIVE')
+                (household_id, declaration_date, reason, declared_by, status, affected_meals)
+             VALUES ($1, $2, $3, $4, 'ACTIVE', $5)
              RETURNING id, household_id, TO_CHAR(declaration_date, 'YYYY-MM-DD') as declaration_date,
-                       reason, declared_by, status, created_at`,
-            [householdId, dateStr, trimmedReason, actingUser.id]
+                       reason, declared_by, status, affected_meals, created_at`,
+            [householdId, dateStr, trimmedReason, actingUser.id, affectedMeals]
         );
         const declaration = insertRes.rows[0];
 
@@ -116,7 +120,7 @@ async function declareMessUnavailable(householdId, dateStr, reason, actingUser) 
                 'mess_unavailability',
                 String(declaration.id),
                 trimmedReason,
-                JSON.stringify({ householdId, date: dateStr, reason: trimmedReason })
+                JSON.stringify({ householdId, date: dateStr, reason: trimmedReason, affectedMeals })
             ]
         );
 
@@ -138,6 +142,14 @@ async function declareMessUnavailable(householdId, dateStr, reason, actingUser) 
         }
 
         await client.query('COMMIT');
+
+        let whatsappNotification = null;
+        try {
+            whatsappNotification = await whatsappService.prepareMessUnavailableNotification(householdId, declaration.id, actingUser, { isRevoked: false });
+        } catch (waErr) {
+            console.error('WhatsApp mess unavailability notification prep skipped:', waErr.message);
+        }
+
         return {
             id: declaration.id,
             householdId: declaration.household_id,
@@ -145,7 +157,9 @@ async function declareMessUnavailable(householdId, dateStr, reason, actingUser) 
             reason: declaration.reason,
             declaredBy: declaration.declared_by,
             status: declaration.status,
-            createdAt: declaration.created_at
+            affectedMeals: declaration.affected_meals || affectedMeals,
+            createdAt: declaration.created_at,
+            whatsappNotification
         };
     } catch (err) {
         await client.query('ROLLBACK');
@@ -238,6 +252,14 @@ async function revokeMessUnavailable(householdId, dateStr, revocationReason, act
         }
 
         await client.query('COMMIT');
+
+        let whatsappNotification = null;
+        try {
+            whatsappNotification = await whatsappService.prepareMessUnavailableNotification(householdId, revoked.id, actingUser, { isRevoked: true });
+        } catch (waErr) {
+            console.error('WhatsApp mess unavailability revocation prep skipped:', waErr.message);
+        }
+
         return {
             id: revoked.id,
             householdId: revoked.household_id,
@@ -246,7 +268,8 @@ async function revokeMessUnavailable(householdId, dateStr, revocationReason, act
             status: revoked.status,
             revokedBy: revoked.revoked_by,
             revocationReason: revoked.revocation_reason,
-            updatedAt: revoked.updated_at
+            updatedAt: revoked.updated_at,
+            whatsappNotification
         };
     } catch (err) {
         await client.query('ROLLBACK');
@@ -422,7 +445,8 @@ async function getHouseholdAttendance(householdId, startDate, endDate) {
     // 3. Fetch active leaves covering this range
     const leavesRes = await db.query(
         `SELECT id, user_id, TO_CHAR(start_date, 'YYYY-MM-DD') as start_date, 
-                TO_CHAR(end_date, 'YYYY-MM-DD') as end_date, reason, status
+                TO_CHAR(end_date, 'YYYY-MM-DD') as end_date, reason, status,
+                COALESCE(affected_meals, 'all') as affected_meals
          FROM member_leaves
          WHERE household_id = $1 AND status = 'ACTIVE'
            AND start_date <= $3 AND end_date >= $2`,
@@ -431,7 +455,8 @@ async function getHouseholdAttendance(householdId, startDate, endDate) {
 
     // 4. Fetch mess unavailability declarations
     const unavailRes = await db.query(
-        `SELECT id, TO_CHAR(declaration_date, 'YYYY-MM-DD') as declaration_date, reason
+        `SELECT id, TO_CHAR(declaration_date, 'YYYY-MM-DD') as declaration_date, reason,
+                COALESCE(affected_meals, 'all') as affected_meals
          FROM mess_unavailability_declarations
          WHERE household_id = $1 AND status = 'ACTIVE'
            AND declaration_date >= $2 AND declaration_date <= $3`,
@@ -654,7 +679,7 @@ async function adminBulkUpdateAttendance(householdId, updates, actingUser, reaso
 /**
  * Admin: Create member leave period for one or all members.
  */
-async function createMemberLeave(householdId, { userIds, startDate, endDate, reason }, actingUser) {
+async function createMemberLeave(householdId, { userIds, startDate, endDate, reason, affectedMeals }, actingUser) {
     if (actingUser.role !== 'ADMIN') {
         const error = new Error('Forbidden: Only administrators can create leave periods');
         error.status = 403;
@@ -672,6 +697,8 @@ async function createMemberLeave(householdId, { userIds, startDate, endDate, rea
         error.status = 400;
         throw error;
     }
+
+    const { storageValue: normalizedMeals } = normalizeAffectedMeals(affectedMeals);
 
     const { getDatesInInterval } = require('../utils/dateUtils');
     // Calculate inclusive dates [startDate, endDate]
@@ -738,11 +765,11 @@ async function createMemberLeave(householdId, { userIds, startDate, endDate, rea
 
             // 1. Insert leave record with overwritten_records
             const leaveRes = await client.query(
-                `INSERT INTO member_leaves (household_id, user_id, start_date, end_date, reason, created_by, status, overwritten_records)
-                 VALUES ($1, $2, $3, $4, $5, $6, 'ACTIVE', $7)
+                `INSERT INTO member_leaves (household_id, user_id, start_date, end_date, reason, created_by, status, overwritten_records, affected_meals)
+                 VALUES ($1, $2, $3, $4, $5, $6, 'ACTIVE', $7, $8)
                  RETURNING id, household_id, user_id, TO_CHAR(start_date, 'YYYY-MM-DD') as start_date,
-                           TO_CHAR(end_date, 'YYYY-MM-DD') as end_date, reason, status, overwritten_records`,
-                [householdId, uId, startDate, endDate, reason || 'Scheduled Leave', actingUser.id, JSON.stringify(overwrittenRecords)]
+                           TO_CHAR(end_date, 'YYYY-MM-DD') as end_date, reason, status, overwritten_records, affected_meals`,
+                [householdId, uId, startDate, endDate, reason || 'Scheduled Leave', actingUser.id, JSON.stringify(overwrittenRecords), normalizedMeals]
             );
             createdLeaves.push(leaveRes.rows[0]);
 
@@ -780,10 +807,22 @@ async function createMemberLeave(householdId, { userIds, startDate, endDate, rea
         );
 
         await client.query('COMMIT');
+
+        const whatsappNotifications = [];
+        for (const lv of createdLeaves) {
+            try {
+                const prepared = await whatsappService.prepareLeaveNotification(householdId, lv.id, 'LEAVE_CREATED', actingUser);
+                if (prepared) whatsappNotifications.push(prepared);
+            } catch (waErr) {
+                console.error('WhatsApp leave creation prep skipped:', waErr.message);
+            }
+        }
+
         return {
             leaves: createdLeaves,
             affectedMembersCount: targetMembers.length,
-            affectedDates: leaveDates
+            affectedDates: leaveDates,
+            whatsappNotifications
         };
     } catch (err) {
         await client.query('ROLLBACK');
@@ -801,7 +840,8 @@ async function getHouseholdLeaves(householdId) {
         `SELECT l.id, l.household_id, l.user_id, u.name as user_name,
                 TO_CHAR(l.start_date, 'YYYY-MM-DD') as start_date,
                 TO_CHAR(l.end_date, 'YYYY-MM-DD') as end_date,
-                l.reason, l.status, l.created_by, l.created_at, l.overwritten_records
+                l.reason, l.status, COALESCE(l.affected_meals, 'all') as affected_meals,
+                l.created_by, l.created_at, l.overwritten_records
          FROM member_leaves l
          JOIN users u ON l.user_id = u.id
          WHERE l.household_id = $1
@@ -809,6 +849,187 @@ async function getHouseholdLeaves(householdId) {
         [householdId]
     );
     return res.rows;
+}
+
+/**
+ * Admin: Update an active leave period (dates, affected meals, or reason) safely.
+ */
+async function updateMemberLeave(householdId, leaveId, { startDate, endDate, reason, affectedMeals }, actingUser) {
+    if (actingUser.role !== 'ADMIN') {
+        const error = new Error('Forbidden: Only administrators can update leave periods');
+        error.status = 403;
+        throw error;
+    }
+
+    const { getDatesInInterval } = require('../utils/dateUtils');
+    const client = await db.pool.connect();
+    try {
+        await client.query('BEGIN');
+
+        const leaveRes = await client.query(
+            `SELECT id, user_id, TO_CHAR(start_date, 'YYYY-MM-DD') as start_date,
+                    TO_CHAR(end_date, 'YYYY-MM-DD') as end_date, reason, status,
+                    overwritten_records, COALESCE(affected_meals, 'all') as affected_meals
+             FROM member_leaves
+             WHERE household_id = $1 AND id = $2 AND status = 'ACTIVE'
+             FOR UPDATE`,
+            [householdId, leaveId]
+        );
+
+        if (leaveRes.rows.length === 0) {
+            const error = new Error('Active leave record not found');
+            error.status = 404;
+            throw error;
+        }
+
+        const current = leaveRes.rows[0];
+        const nextStart = startDate || current.start_date;
+        const nextEnd = endDate || current.end_date;
+
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(nextStart) || !/^\d{4}-\d{2}-\d{2}$/.test(nextEnd)) {
+            const error = new Error('Valid startDate and endDate (YYYY-MM-DD) are required');
+            error.status = 400;
+            throw error;
+        }
+        if (nextStart > nextEnd) {
+            const error = new Error('startDate cannot be after endDate');
+            error.status = 400;
+            throw error;
+        }
+
+        // Check overlap with OTHER active leaves for this member
+        const overlapCheck = await client.query(
+            `SELECT id, TO_CHAR(start_date, 'YYYY-MM-DD') as start_date, TO_CHAR(end_date, 'YYYY-MM-DD') as end_date
+             FROM member_leaves
+             WHERE household_id = $1 AND user_id = $2 AND status = 'ACTIVE' AND id <> $5
+               AND start_date <= $4 AND end_date >= $3`,
+            [householdId, current.user_id, nextStart, nextEnd, leaveId]
+        );
+        if (overlapCheck.rows.length > 0) {
+            const error = new Error(`Member ${current.user_id} already has another active overlapping leave (${overlapCheck.rows[0].start_date} to ${overlapCheck.rows[0].end_date})`);
+            error.status = 400;
+            throw error;
+        }
+
+        const nextReason = reason !== undefined ? String(reason).trim() : current.reason;
+        const { storageValue: nextMeals } = affectedMeals !== undefined
+            ? normalizeAffectedMeals(affectedMeals)
+            : { storageValue: current.affected_meals || 'all' };
+
+        let nextOverwritten = current.overwritten_records || [];
+
+        // If dates changed, revert old dates safely and apply ON_LEAVE to new dates
+        if (nextStart !== current.start_date || nextEnd !== current.end_date) {
+            const overwrittenMap = new Map();
+            if (Array.isArray(current.overwritten_records)) {
+                current.overwritten_records.forEach(rec => overwrittenMap.set(rec.date, rec.previousStatus));
+            }
+
+            const oldNextDay = new Date(`${current.end_date}T00:00:00.000Z`);
+            oldNextDay.setUTCDate(oldNextDay.getUTCDate() + 1);
+            const oldDates = getDatesInInterval(current.start_date, oldNextDay.toISOString().split('T')[0]);
+
+            for (const dayStr of oldDates) {
+                const prevStatus = overwrittenMap.get(dayStr);
+                await client.query(
+                    `UPDATE food_records
+                     SET status = $1, updated_at = CURRENT_TIMESTAMP
+                     WHERE household_id = $2 AND user_id = $3 AND record_date = $4 AND status = 'ON_LEAVE'`,
+                    [prevStatus === 'CANCELLED' ? 'CANCELLED' : 'FOOD_REQUIRED', householdId, current.user_id, dayStr]
+                );
+            }
+
+            const existingRecordsRes = await client.query(
+                `SELECT TO_CHAR(record_date, 'YYYY-MM-DD') as record_date, status, rate_paise
+                 FROM food_records
+                 WHERE household_id = $1 AND user_id = $2
+                   AND record_date >= $3 AND record_date <= $4`,
+                [householdId, current.user_id, nextStart, nextEnd]
+            );
+            nextOverwritten = existingRecordsRes.rows.map(r => ({
+                date: r.record_date,
+                previousStatus: r.status,
+                ratePaise: r.rate_paise
+            }));
+
+            const confRes = await client.query(
+                `SELECT default_rate_paise FROM food_configuration
+                 WHERE household_id = $1 ORDER BY valid_from DESC LIMIT 1`,
+                [householdId]
+            );
+            const ratePaise = confRes.rows.length > 0 ? confRes.rows[0].default_rate_paise : 13000;
+
+            const newNextDay = new Date(`${nextEnd}T00:00:00.000Z`);
+            newNextDay.setUTCDate(newNextDay.getUTCDate() + 1);
+            const newDates = getDatesInInterval(nextStart, newNextDay.toISOString().split('T')[0]);
+
+            for (const dayStr of newDates) {
+                await client.query(
+                    `INSERT INTO food_records (household_id, user_id, record_date, status, rate_paise)
+                     VALUES ($1, $2, $3, 'ON_LEAVE', $4)
+                     ON CONFLICT (household_id, user_id, record_date)
+                     DO UPDATE SET status = 'ON_LEAVE', updated_at = CURRENT_TIMESTAMP`,
+                    [householdId, current.user_id, dayStr, ratePaise]
+                );
+            }
+        }
+
+        const updatedRes = await client.query(
+            `UPDATE member_leaves
+             SET start_date = $1, end_date = $2, reason = $3, affected_meals = $4,
+                 overwritten_records = $5, updated_at = CURRENT_TIMESTAMP
+             WHERE id = $6 AND household_id = $7
+             RETURNING id, household_id, user_id, TO_CHAR(start_date, 'YYYY-MM-DD') as start_date,
+                       TO_CHAR(end_date, 'YYYY-MM-DD') as end_date, reason, status, affected_meals, updated_at`,
+            [nextStart, nextEnd, nextReason, nextMeals, JSON.stringify(nextOverwritten), leaveId, householdId]
+        );
+
+        await client.query(
+            `INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, reason, details)
+             VALUES ($1, $2, $3, $4, $5, $6)`,
+            [
+                actingUser.id,
+                'UPDATE_MEMBER_LEAVE',
+                'member_leaves',
+                String(leaveId),
+                nextReason || 'Leave updated',
+                JSON.stringify({
+                    leaveId,
+                    userId: current.user_id,
+                    previousStartDate: current.start_date,
+                    previousEndDate: current.end_date,
+                    newStartDate: nextStart,
+                    newEndDate: nextEnd,
+                    affectedMeals: nextMeals
+                })
+            ]
+        );
+
+        await client.query('COMMIT');
+
+        let whatsappNotification = null;
+        try {
+            whatsappNotification = await whatsappService.prepareLeaveNotification(
+                householdId,
+                leaveId,
+                'LEAVE_UPDATED',
+                actingUser,
+                String(new Date(updatedRes.rows[0].updated_at).getTime())
+            );
+        } catch (waErr) {
+            console.error('WhatsApp leave update prep skipped:', waErr.message);
+        }
+
+        return {
+            leave: updatedRes.rows[0],
+            whatsappNotification
+        };
+    } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+    } finally {
+        client.release();
+    }
 }
 
 /**
@@ -900,7 +1121,15 @@ async function cancelMemberLeave(householdId, leaveId, cancellationReason, actin
         );
 
         await client.query('COMMIT');
-        return { message: 'Leave cancelled successfully', leaveId };
+
+        let whatsappNotification = null;
+        try {
+            whatsappNotification = await whatsappService.prepareLeaveNotification(householdId, leaveId, 'LEAVE_CANCELLED', actingUser);
+        } catch (waErr) {
+            console.error('WhatsApp leave cancellation prep skipped:', waErr.message);
+        }
+
+        return { message: 'Leave cancelled successfully', leaveId, whatsappNotification };
     } catch (err) {
         await client.query('ROLLBACK');
         throw err;
@@ -922,6 +1151,7 @@ module.exports = {
     adminBulkUpdateAttendance,
     createMemberLeave,
     getHouseholdLeaves,
+    updateMemberLeave,
     cancelMemberLeave
 };
 

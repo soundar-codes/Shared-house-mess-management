@@ -3,6 +3,7 @@ import PageHeader from '../components/PageHeader';
 import Card from '../components/Card';
 import Button from '../components/Button';
 import Badge from '../components/Badge';
+import WhatsAppNotificationModal from '../components/WhatsAppNotificationModal';
 import { useAuth } from '../contexts/AuthContext';
 import { apiFetch } from '../services/apiClient';
 import './Billing.css';
@@ -71,6 +72,7 @@ export default function Billing() {
 
   // Automation Status state
   const [automationStatus, setAutomationStatus] = useState(null);
+  const [whatsappModalNotification, setWhatsappModalNotification] = useState(null);
 
   const fetchBillsAndCycles = useCallback(async () => {
     setIsLoading(true);
@@ -186,9 +188,13 @@ export default function Billing() {
         throw new Error(data.error?.message || 'Payment processing failed');
       }
 
+      const data = await res.json();
       setActiveBillForPay(null);
       setPayAmountRupees('');
       setSuccessMessage('Payment recorded successfully!');
+      if (data.payment?.whatsappNotification) {
+        setWhatsappModalNotification(data.payment.whatsappNotification);
+      }
       fetchBillsAndCycles();
     } catch (err) {
       setPayError(err.message);
@@ -1171,6 +1177,14 @@ export default function Billing() {
             </div>
           </div>
         </div>
+      )}
+
+      {whatsappModalNotification && (
+        <WhatsAppNotificationModal
+          notification={whatsappModalNotification}
+          onClose={() => setWhatsappModalNotification(null)}
+          onUpdated={(updated) => setWhatsappModalNotification(updated)}
+        />
       )}
     </div>
   );
