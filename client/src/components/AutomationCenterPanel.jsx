@@ -71,7 +71,7 @@ export default function AutomationCenterPanel() {
     return null;
   }
 
-  const { cloudApi, householdGroup, settings, scheduleInfo, waCounts, pushCounts, members, recentDeliveries } = data;
+  const { cloudApi, householdGroup, settings, scheduleInfo, waCounts, pushCounts, deliveryMetrics, members, recentDeliveries } = data;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginBottom: '1.5rem' }}>
@@ -159,10 +159,19 @@ export default function AutomationCenterPanel() {
 
           <div>
             <h4 style={{ margin: '0 0 0.5rem', fontSize: '0.92rem' }}>Delivery Status & Retries</h4>
-            <div style={{ fontSize: '0.85rem', marginBottom: '0.5rem' }}>
-              <div>Web Push: Accepted {pushCounts.ACCEPTED || 0} • Queued {pushCounts.QUEUED || 0} • Failed {pushCounts.FAILED || 0}</div>
-              <div>WhatsApp API: Sent {waCounts.SENT || 0} • Queued {waCounts.QUEUED || 0} • Failed {waCounts.FAILED || 0}</div>
-              <div>Skipped (No Consent/Config): {(waCounts.SKIPPED_NO_CONSENT || 0) + (waCounts.SKIPPED_NOT_CONFIGURED || 0) + (waCounts.SKIPPED_OPTED_OUT || 0)}</div>
+            <div style={{ fontSize: '0.83rem', marginBottom: '0.5rem', display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+              <div>In-App: Created {deliveryMetrics?.created ?? 0} • Read {deliveryMetrics?.read ?? 0}</div>
+              <div>
+                Web Push: Queued {deliveryMetrics?.push?.queued ?? (pushCounts.QUEUED || 0)} • Provider Accepted {deliveryMetrics?.push?.providerAccepted ?? (pushCounts.ACCEPTED || 0)} • Delivered {deliveryMetrics?.push?.delivered ?? 0} • Failed {deliveryMetrics?.push?.failed ?? (pushCounts.FAILED || 0)} • Skipped {deliveryMetrics?.push?.skipped ?? 0}
+              </div>
+              <div>
+                WhatsApp API: Queued {deliveryMetrics?.whatsapp?.queued ?? (waCounts.QUEUED || 0)} • Provider Accepted {deliveryMetrics?.whatsapp?.providerAccepted ?? (waCounts.SENT || 0)} • Delivered {deliveryMetrics?.whatsapp?.delivered ?? 0} • Failed {deliveryMetrics?.whatsapp?.failed ?? (waCounts.FAILED || 0)} • Skipped {deliveryMetrics?.whatsapp?.skipped ?? ((waCounts.SKIPPED_NO_CONSENT || 0) + (waCounts.SKIPPED_NOT_CONFIGURED || 0) + (waCounts.SKIPPED_OPTED_OUT || 0))}
+              </div>
+              {deliveryMetrics?.deliveryEvidenceNote && (
+                <div style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)', marginTop: '0.2rem' }}>
+                  {deliveryMetrics.deliveryEvidenceNote}
+                </div>
+              )}
             </div>
             <Button size="sm" variant="secondary" onClick={handleRetryFailed} disabled={retrying}>
               {retrying ? 'Retrying...' : 'Retry Failed Deliveries'}

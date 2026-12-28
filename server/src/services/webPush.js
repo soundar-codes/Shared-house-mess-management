@@ -288,20 +288,40 @@ async function enqueueAndSendPush({
 }
 
 async function retryFailedPushes() {
-    const res = await db.query(
-        `SELECT pq.*, bd.endpoint, bd.p256dh_key, bd.auth_key, bd.is_active AS device_active
-         FROM push_queue pq
-         JOIN browser_devices bd ON bd.id = pq.device_id
-         WHERE pq.status = 'FAILED'
-           AND pq.attempts < pq.max_attempts
-           AND bd.is_active = TRUE
-           AND (pq.next_retry_at IS NULL OR pq.next_retry_at <= CURRENT_TIMESTAMP)
-         ORDER BY pq.created_at ASC
-         LIMIT 50`
-    );
+    const client = await db.pool.connect();
+    let claimedRows = [];
+    try {
+        await client.query('BEGIN');
+        const claimRes = await client.query(
+            `UPDATE push_queue pq
+             SET status = 'QUEUED', updated_at = CURRENT_TIMESTAMP
+             FROM browser_devices bd
+             WHERE pq.device_id = bd.id
+               AND pq.id IN (
+                   SELECT pq2.id
+                   FROM push_queue pq2
+                   JOIN browser_devices bd2 ON bd2.id = pq2.device_id
+                   WHERE pq2.status = 'FAILED'
+                     AND pq2.attempts < pq2.max_attempts
+                     AND bd2.is_active = TRUE
+                     AND (pq2.next_retry_at IS NULL OR pq2.next_retry_at <= CURRENT_TIMESTAMP)
+                   ORDER BY pq2.created_at ASC
+                   LIMIT 50
+                   FOR UPDATE OF pq2 SKIP LOCKED
+               )
+             RETURNING pq.*, bd.endpoint, bd.p256dh_key, bd.auth_key`
+        );
+        claimedRows = claimRes.rows;
+        await client.query('COMMIT');
+    } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+    } finally {
+        client.release();
+    }
 
     const outcomes = [];
-    for (const row of res.rows) {
+    for (const row of claimedRows) {
         const outcome = await sendQueueItem(row, {
             id: row.device_id,
             endpoint: row.endpoint,
@@ -314,29 +334,48 @@ async function retryFailedPushes() {
 }
 
 async function getPushDeliveryStats(userId) {
-    const statsRes = await db.query(
-        `SELECT status, COUNT(*)::int AS count
-         FROM push_queue
-         WHERE user_id = $1
-         GROUP BY status`,
-        [userId]
-    );
+    const [statsRes, notifRes, recentRes] = await Promise.all([
+        db.query(
+            `SELECT status, COUNT(*)::int AS count
+             FROM push_queue
+             WHERE user_id = $1
+             GROUP BY status`,
+            [userId]
+        ),
+        db.query(
+            `SELECT COUNT(*)::int AS created_count,
+                    COUNT(*) FILTER (WHERE is_read = TRUE)::int AS read_count
+             FROM notifications
+             WHERE user_id = $1`,
+            [userId]
+        ),
+        db.query(
+            `SELECT id, notification_id, status, attempts, provider_status_code, last_error, sent_at, created_at
+             FROM push_queue
+             WHERE user_id = $1
+             ORDER BY created_at DESC, id DESC
+             LIMIT 20`,
+            [userId]
+        )
+    ]);
+
     const counts = { QUEUED: 0, ACCEPTED: 0, FAILED: 0, EXPIRED_DEVICE: 0 };
     for (const r of statsRes.rows) {
         counts[r.status] = r.count;
     }
-
-    const recentRes = await db.query(
-        `SELECT id, notification_id, status, attempts, provider_status_code, last_error, sent_at, created_at
-         FROM push_queue
-         WHERE user_id = $1
-         ORDER BY created_at DESC, id DESC
-         LIMIT 20`,
-        [userId]
-    );
+    const notifRow = notifRes.rows[0] || { created_count: 0, read_count: 0 };
 
     return {
         counts,
+        metrics: {
+            created: notifRow.created_count || 0,
+            queued: counts.QUEUED || 0,
+            providerAccepted: counts.ACCEPTED || 0,
+            delivered: 0,
+            read: notifRow.read_count || 0,
+            failed: (counts.FAILED || 0) + (counts.EXPIRED_DEVICE || 0),
+            skipped: 0
+        },
         recent: recentRes.rows.map(r => ({
             id: r.id,
             notificationId: r.notification_id,

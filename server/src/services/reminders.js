@@ -43,6 +43,22 @@ function detectSlotFromIST({ hour, minute }) {
     return null;
 }
 
+/**
+ * Returns all scheduled slots whose target IST time has been reached today,
+ * allowing delayed cron runners to catch up safely without duplicates (deduplicationKey).
+ */
+function getEligibleSlotsUpToIST({ hour, minute }) {
+    const totalMinutes = hour * 60 + minute;
+    const schedule = [
+        { slot: 'morning_duties', min: 7 * 60 },
+        { slot: 'morning_menu', min: 8 * 60 },
+        { slot: 'evening_duties', min: 18 * 60 },
+        { slot: 'evening_payments', min: 20 * 60 },
+        { slot: 'night_food', min: 21 * 60 + 30 }
+    ];
+    return schedule.filter(s => totalMinutes >= s.min).map(s => s.slot);
+}
+
 async function getApprovedLeaveUserIds(householdId, targetDate) {
     const res = await db.query(
         `SELECT DISTINCT user_id
@@ -214,39 +230,45 @@ async function runTomorrowFoodReminder(householdId, tomorrowStr) {
 
 async function executeScheduledReminders({ slot = null, now = new Date() } = {}) {
     const ist = getISTDateParts(now);
-    const activeSlot = slot || detectSlotFromIST(ist);
+    const slotsToRun = slot
+        ? [slot]
+        : getEligibleSlotsUpToIST(ist);
 
     // Always retry any failed push & WhatsApp deliveries
     const pushRetries = await webPushService.retryFailedPushes();
     const waRetries = await whatsappCloud.retryFailedWhatsApp();
 
-    if (!activeSlot) {
+    if (slotsToRun.length === 0) {
         return {
             executed: false,
-            reason: 'OUTSIDE_REMINDER_WINDOW',
+            reason: 'BEFORE_FIRST_REMINDER_WINDOW',
             istTime: `${String(ist.hour).padStart(2, '0')}:${String(ist.minute).padStart(2, '0')} IST`,
-            pushRetries: pushRetries.length
+            pushRetries: pushRetries.length,
+            whatsappRetries: waRetries.length
         };
     }
 
     const householdsRes = await db.query(`SELECT id FROM households ORDER BY id ASC`);
     const results = [];
 
-    for (const h of householdsRes.rows) {
-        if (activeSlot === 'morning_duties' || activeSlot === 'evening_duties') {
-            results.push(await runDutyReminders(h.id, ist.dateStr, activeSlot));
-        } else if (activeSlot === 'morning_menu') {
-            results.push(await runMenuReminder(h.id, ist.dateStr));
-        } else if (activeSlot === 'evening_payments') {
-            results.push(await runPaymentReminders(h.id, ist.dateStr));
-        } else if (activeSlot === 'night_food') {
-            results.push(await runTomorrowFoodReminder(h.id, ist.tomorrowStr));
+    for (const activeSlot of slotsToRun) {
+        for (const h of householdsRes.rows) {
+            if (activeSlot === 'morning_duties' || activeSlot === 'evening_duties') {
+                results.push(await runDutyReminders(h.id, ist.dateStr, activeSlot));
+            } else if (activeSlot === 'morning_menu') {
+                results.push(await runMenuReminder(h.id, ist.dateStr));
+            } else if (activeSlot === 'evening_payments') {
+                results.push(await runPaymentReminders(h.id, ist.dateStr));
+            } else if (activeSlot === 'night_food') {
+                results.push(await runTomorrowFoodReminder(h.id, ist.tomorrowStr));
+            }
         }
     }
 
     return {
         executed: true,
-        slot: activeSlot,
+        slot: slotsToRun.length === 1 ? slotsToRun[0] : slotsToRun,
+        slotsExecuted: slotsToRun,
         dateIST: ist.dateStr,
         results,
         pushRetries: pushRetries.length,
@@ -257,6 +279,7 @@ async function executeScheduledReminders({ slot = null, now = new Date() } = {})
 module.exports = {
     getISTDateParts,
     detectSlotFromIST,
+    getEligibleSlotsUpToIST,
     executeScheduledReminders,
     runDutyReminders,
     runMenuReminder,

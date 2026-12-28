@@ -9,6 +9,9 @@ describe('Admin Enhancements & ₹130 Food Rate Integration', () => {
     let memberCookie;
 
     beforeAll(async () => {
+        // Ensure default daily rate is reset to 13000 paise (₹130) regardless of prior test suites
+        await db.query(`UPDATE food_configuration SET default_rate_paise = 13000 WHERE household_id = 1 AND valid_to IS NULL`);
+
         // Login as Soundar (ADMIN)
         const adminRes = await request(app).post('/api/v1/auth/login').send({
             userId: 'Soundar',

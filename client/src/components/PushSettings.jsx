@@ -244,9 +244,9 @@ export default function PushSettings() {
             </ul>
           )}
 
-          {stats?.counts && (
-            <div style={{ marginTop: '0.75rem', fontSize: '0.82rem', color: 'var(--color-text-muted)' }}>
-              Push Queue: Queued {stats.counts.QUEUED || 0} • Accepted {stats.counts.ACCEPTED || 0} • Failed {stats.counts.FAILED || 0}
+          {stats?.metrics && (
+            <div style={{ marginTop: '0.75rem', fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
+              Created {stats.metrics.created} • Queued {stats.metrics.queued} • Provider Accepted {stats.metrics.providerAccepted} • Delivered {stats.metrics.delivered} • Read {stats.metrics.read} • Failed {stats.metrics.failed} • Skipped {stats.metrics.skipped}
             </div>
           )}
         </div>

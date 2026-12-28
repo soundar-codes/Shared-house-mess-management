@@ -81,10 +81,13 @@ async function getAutomationSettings(householdId) {
 
 async function updateAutomationSettings(householdId, actorId, payload = {}) {
     const current = await getAutomationSettings(householdId);
+    const cfg = getCloudConfig();
     const cats = payload.categories || {};
     const next = {
         autoEnabled: payload.autoEnabled !== undefined ? Boolean(payload.autoEnabled) : current.autoEnabled,
-        whatsappAutoEnabled: payload.whatsappAutoEnabled !== undefined ? Boolean(payload.whatsappAutoEnabled) : current.whatsappAutoEnabled,
+        whatsappAutoEnabled: cfg.configured
+            ? (payload.whatsappAutoEnabled !== undefined ? Boolean(payload.whatsappAutoEnabled) : current.whatsappAutoEnabled)
+            : false,
         food: cats.food !== undefined ? Boolean(cats.food) : current.categories.food,
         chores: cats.chores !== undefined ? Boolean(cats.chores) : current.categories.chores,
         payments: cats.payments !== undefined ? Boolean(cats.payments) : current.categories.payments,
@@ -335,19 +338,88 @@ async function dispatchWhatsAppForUser({
 }
 
 async function retryFailedWhatsApp() {
-    const res = await db.query(
-        `SELECT * FROM whatsapp_delivery_queue
-         WHERE status = 'FAILED'
-           AND attempts < max_attempts
-           AND (next_retry_at IS NULL OR next_retry_at <= CURRENT_TIMESTAMP)
-         ORDER BY created_at ASC
-         LIMIT 50`
-    );
+    const client = await db.pool.connect();
+    let claimedRows = [];
+    try {
+        await client.query('BEGIN');
+        const claimRes = await client.query(
+            `UPDATE whatsapp_delivery_queue
+             SET status = 'QUEUED', updated_at = CURRENT_TIMESTAMP
+             WHERE id IN (
+                 SELECT id FROM whatsapp_delivery_queue
+                 WHERE status = 'FAILED'
+                   AND attempts < max_attempts
+                   AND (next_retry_at IS NULL OR next_retry_at <= CURRENT_TIMESTAMP)
+                 ORDER BY created_at ASC
+                 LIMIT 50
+                 FOR UPDATE SKIP LOCKED
+             )
+             RETURNING *`
+        );
+        claimedRows = claimRes.rows;
+        await client.query('COMMIT');
+    } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+    } finally {
+        client.release();
+    }
 
+    const cfg = getCloudConfig();
     const outcomes = [];
-    for (const row of res.rows) {
+    for (const row of claimedRows) {
+        // Recheck live membership, consent, opt-out, verified phone, automation settings, and notification preferences
+        if (!cfg.configured) {
+            await db.query(
+                `UPDATE whatsapp_delivery_queue SET status = 'SKIPPED_NOT_CONFIGURED', last_error = 'Cloud API not configured', updated_at = CURRENT_TIMESTAMP WHERE id = $1`,
+                [row.id]
+            );
+            outcomes.push({ id: row.id, status: 'SKIPPED_NOT_CONFIGURED' });
+            continue;
+        }
+
+        const checkRes = await db.query(
+            `SELECT u.whatsapp_phone, u.whatsapp_consent, u.whatsapp_opted_out,
+                    hm.role AS member_role,
+                    np.push_enabled, np.food_reminders, np.chore_reminders, np.payment_reminders, np.expense_updates, np.announcements
+             FROM users u
+             LEFT JOIN household_memberships hm ON hm.user_id = u.id AND hm.household_id = $2
+             LEFT JOIN notification_preferences np ON np.user_id = u.id
+             WHERE u.id = $1`,
+            [row.user_id, row.household_id]
+        );
+        const u = checkRes.rows[0];
+        const settings = await getAutomationSettings(row.household_id);
+
+        if (!u || !u.member_role || !settings.autoEnabled || !settings.whatsappAutoEnabled || !isCategoryEnabled(settings, row.category)) {
+            await db.query(
+                `UPDATE whatsapp_delivery_queue SET status = 'SKIPPED_NO_CONSENT', last_error = 'Inactive membership or automation disabled', updated_at = CURRENT_TIMESTAMP WHERE id = $1`,
+                [row.id]
+            );
+            outcomes.push({ id: row.id, status: 'SKIPPED_NO_CONSENT' });
+            continue;
+        }
+
+        if (u.whatsapp_opted_out) {
+            await db.query(
+                `UPDATE whatsapp_delivery_queue SET status = 'SKIPPED_OPTED_OUT', last_error = 'Member opted out', updated_at = CURRENT_TIMESTAMP WHERE id = $1`,
+                [row.id]
+            );
+            outcomes.push({ id: row.id, status: 'SKIPPED_OPTED_OUT' });
+            continue;
+        }
+
+        if (!u.whatsapp_consent || !u.whatsapp_phone) {
+            await db.query(
+                `UPDATE whatsapp_delivery_queue SET status = 'SKIPPED_NO_CONSENT', last_error = 'Missing consent or phone', updated_at = CURRENT_TIMESTAMP WHERE id = $1`,
+                [row.id]
+            );
+            outcomes.push({ id: row.id, status: 'SKIPPED_NO_CONSENT' });
+            continue;
+        }
+
         const result = await sendCloudApiRequest({
-            toPhoneE164: row.phone_e164,
+            toPhoneE164: u.whatsapp_phone,
             title: row.title,
             messageBody: row.message_body
         });
@@ -377,7 +449,7 @@ async function getAutomationDashboard(householdId) {
     const settings = await getAutomationSettings(householdId);
     const scheduleInfo = getNextScheduledISTSlot();
 
-    const [membersRes, statsRes, queueRes, hhRes, pushStatsRes] = await Promise.all([
+    const [membersRes, statsRes, queueRes, hhRes, pushStatsRes, notifStatsRes] = await Promise.all([
         db.query(
             `SELECT u.id, u.name, hm.role, u.whatsapp_phone, u.whatsapp_consent, u.whatsapp_opted_out, u.whatsapp_phone_verified
              FROM household_memberships hm
@@ -413,6 +485,14 @@ async function getAutomationDashboard(householdId) {
              WHERE hm.household_id = $1
              GROUP BY status`,
             [householdId]
+        ),
+        db.query(
+            `SELECT COUNT(*)::int AS created_count,
+                    COUNT(*) FILTER (WHERE is_read = TRUE)::int AS read_count
+             FROM notifications n
+             JOIN household_memberships hm ON hm.user_id = n.user_id
+             WHERE hm.household_id = $1`,
+            [householdId]
         )
     ]);
 
@@ -422,6 +502,7 @@ async function getAutomationDashboard(householdId) {
     const pushCounts = { QUEUED: 0, ACCEPTED: 0, FAILED: 0, EXPIRED_DEVICE: 0 };
     for (const r of pushStatsRes.rows) pushCounts[r.status] = r.count;
 
+    const notifRow = notifStatsRes.rows[0] || { created_count: 0, read_count: 0 };
     const hh = hhRes.rows[0] || {};
 
     return {
@@ -438,6 +519,25 @@ async function getAutomationDashboard(householdId) {
         scheduleInfo,
         waCounts,
         pushCounts,
+        deliveryMetrics: {
+            created: notifRow.created_count || 0,
+            read: notifRow.read_count || 0,
+            push: {
+                queued: pushCounts.QUEUED || 0,
+                providerAccepted: pushCounts.ACCEPTED || 0,
+                delivered: 0,
+                failed: (pushCounts.FAILED || 0) + (pushCounts.EXPIRED_DEVICE || 0),
+                skipped: 0
+            },
+            whatsapp: {
+                queued: waCounts.QUEUED || 0,
+                providerAccepted: waCounts.SENT || 0,
+                delivered: 0,
+                failed: waCounts.FAILED || 0,
+                skipped: (waCounts.SKIPPED_NO_CONSENT || 0) + (waCounts.SKIPPED_NOT_CONFIGURED || 0) + (waCounts.SKIPPED_OPTED_OUT || 0)
+            },
+            deliveryEvidenceNote: 'Delivered counts remain 0 until verified by a client/webhook delivery receipt. Provider Accepted indicates HTTP 2xx from the push or WhatsApp endpoint.'
+        },
         members: membersRes.rows.map(m => ({
             userId: m.id,
             name: m.name,

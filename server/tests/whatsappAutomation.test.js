@@ -64,6 +64,17 @@ describe('WhatsApp Automation & Multi-Channel Notification Engine', () => {
     });
 
     test('Admin can toggle automation settings and inspect schedule/delivery status', async () => {
+        // Without Cloud API credentials, whatsappAutoEnabled stays false
+        const unconfigured = await request(app)
+            .put('/api/v1/whatsapp/automation')
+            .set('Cookie', [`session_token=${adminSess}`])
+            .send({ autoEnabled: true, whatsappAutoEnabled: true, categories: { payments: true } });
+        expect(unconfigured.status).toBe(200);
+        expect(unconfigured.body.settings.whatsappAutoEnabled).toBe(false);
+
+        // With Cloud API credentials, whatsappAutoEnabled can be enabled
+        process.env.WHATSAPP_CLOUD_API_TOKEN = 'test_wa_token';
+        process.env.WHATSAPP_PHONE_NUMBER_ID = '1234567890';
         const update = await request(app)
             .put('/api/v1/whatsapp/automation')
             .set('Cookie', [`session_token=${adminSess}`])
@@ -159,6 +170,33 @@ describe('WhatsApp Automation & Multi-Channel Notification Engine', () => {
             });
             const retried = await whatsappCloud.retryFailedWhatsApp();
             expect(retried.some(r => r.id === failed.id && r.status === 'SENT')).toBe(true);
+
+            // Retry rechecks opt-out: if member opts out after FAILED, retry marks SKIPPED_OPTED_OUT
+            global.fetch.mockResolvedValueOnce({
+                ok: false,
+                status: 500,
+                json: async () => ({ error: { message: 'Temporary Meta error 2' } })
+            });
+            const failed2 = await whatsappCloud.dispatchWhatsAppForUser({
+                householdId: hhId,
+                userId: memberId,
+                title: 'Retry OptOut Recheck',
+                message: 'Testing opt-out recheck on retry',
+                deduplicationKey: 'wa_auto_retry_optout'
+            });
+            expect(failed2.status).toBe('FAILED');
+            await db.query(`UPDATE whatsapp_delivery_queue SET next_retry_at = CURRENT_TIMESTAMP - INTERVAL '1 minute' WHERE id = $1`, [failed2.id]);
+            await whatsappCloud.updateMemberConsent(memberId, { consent: false, optedOut: true });
+
+            const retriedAfterOptOut = await whatsappCloud.retryFailedWhatsApp();
+            expect(retriedAfterOptOut.some(r => r.id === failed2.id && r.status === 'SKIPPED_OPTED_OUT')).toBe(true);
+
+            // Verify 7-state deliveryMetrics
+            const dashAfter = await whatsappCloud.getAutomationDashboard(hhId);
+            expect(dashAfter.deliveryMetrics).toBeDefined();
+            expect(dashAfter.deliveryMetrics.whatsapp.delivered).toBe(0);
+            expect(dashAfter.deliveryMetrics.whatsapp.providerAccepted).toBeGreaterThanOrEqual(2);
+            expect(dashAfter.deliveryMetrics.whatsapp.skipped).toBeGreaterThanOrEqual(3);
         } finally {
             global.fetch = origFetch;
         }
