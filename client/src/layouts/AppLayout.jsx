@@ -9,7 +9,10 @@ const navItems = [
   { path: '/', label: 'Dashboard', icon: '🏠' },
   { path: '/food', label: 'Food', icon: '🍽️' },
   { path: '/billing', label: 'Billing', icon: '💰' },
+  { path: '/expenses', label: 'Expenses', icon: '🧾' },
+  { path: '/pantry', label: 'Groceries', icon: '🛒' },
   { path: '/chores', label: 'Chores', icon: '🧹' },
+  { path: '/analytics', label: 'Analytics', icon: '📊' },
   { path: '/house-info', label: 'House Info', icon: '🏡' },
   { path: '/notifications', label: 'Notifications', icon: '🔔' },
   { path: '/settings', label: 'Settings', icon: '⚙️' },
@@ -31,7 +34,12 @@ export default function AppLayout() {
 
   const filteredNavItems = [
     ...navItems,
-    ...(user?.role === 'ADMIN' ? [{ path: '/admin', label: 'Admin Portal', icon: '🛠️' }] : [])
+    ...(user?.role === 'ADMIN'
+      ? [
+          { path: '/whatsapp', label: 'WhatsApp Center', icon: '💬' },
+          { path: '/admin', label: 'Admin Portal', icon: '🛠️' }
+        ]
+      : [])
   ];
 
   return (

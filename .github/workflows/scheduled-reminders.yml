@@ -1,0 +1,53 @@
+name: Scheduled Household Reminders (IST)
+
+on:
+  schedule:
+    # 07:00 AM IST (01:30 UTC) - Morning cleaning duties
+    - cron: '30 1 * * *'
+    # 08:00 AM IST (02:30 UTC) - Daily menu notification
+    - cron: '30 2 * * *'
+    # 06:00 PM IST (12:30 UTC) - Evening pending duties
+    - cron: '30 12 * * *'
+    # 08:00 PM IST (14:30 UTC) - Outstanding payment reminders
+    - cron: '30 14 * * *'
+    # 09:30 PM IST (16:00 UTC) - Tomorrow food cancellation reminder
+    - cron: '0 16 * * *'
+  workflow_dispatch:
+    inputs:
+      slot:
+        description: 'Optional slot (morning_duties, morning_menu, evening_duties, evening_payments, night_food)'
+        required: false
+        default: ''
+
+jobs:
+  trigger-reminders:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Scheduled Reminders Endpoint
+        env:
+          APP_BASE_URL: ${{ secrets.APP_BASE_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          MANUAL_SLOT: ${{ github.event.inputs.slot }}
+          CRON_EXPR: ${{ github.event.schedule }}
+        run: |
+          if [ -z "$APP_BASE_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "::error::Missing required GitHub Actions secret(s): APP_BASE_URL and/or CRON_SECRET must be configured."
+            exit 1
+          fi
+
+          SLOT="$MANUAL_SLOT"
+          if [ -z "$SLOT" ]; then
+            case "$CRON_EXPR" in
+              "30 1 * * *") SLOT="morning_duties" ;;
+              "30 2 * * *") SLOT="morning_menu" ;;
+              "30 12 * * *") SLOT="evening_duties" ;;
+              "30 14 * * *") SLOT="evening_payments" ;;
+              "0 16 * * *") SLOT="night_food" ;;
+            esac
+          fi
+
+          URL="${APP_BASE_URL%/}/api/v1/cron/reminders"
+          if [ -n "$SLOT" ]; then
+            URL="${URL}?slot=${SLOT}"
+          fi
+          curl -fsS -H "Authorization: Bearer ${CRON_SECRET}" "$URL"

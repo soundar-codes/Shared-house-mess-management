@@ -1,4 +1,5 @@
 const authService = require('../services/authService');
+const webPushService = require('../services/webPush');
 
 const SESSION_COOKIE_NAME = 'session_token';
 
@@ -63,8 +64,13 @@ async function login(req, res, next) {
 async function logout(req, res, next) {
     try {
         const token = extractToken(req);
+        const pushEndpoint = req.body?.pushEndpoint || null;
 
         if (token) {
+            const user = await authService.getSessionUser(token);
+            if (user && pushEndpoint) {
+                await webPushService.unregisterDevice(user.id, pushEndpoint);
+            }
             await authService.revokeSession(token);
         }
 

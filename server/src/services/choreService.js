@@ -1,4 +1,5 @@
 const db = require('../utils/db');
+const notificationService = require('./notificationService');
 const { getKolkataDateParts } = require('../utils/dateUtils');
 
 /**
@@ -122,6 +123,23 @@ async function updateVesselSchedule(householdId, scheduleId, { assignedUserId },
             })
         ]
     );
+
+    if (targetUserId) {
+        try {
+            await notificationService.sendPersonalNotification({
+                userId: targetUserId,
+                householdId,
+                title: 'Vessel Cleaning Duty Assigned',
+                message: `You are assigned Vessel Cleaning duty for ${currentEntry.day_of_week} (${currentEntry.time_period}).`,
+                category: 'CHORE',
+                linkUrl: '/chores',
+                deduplicationKey: `vessel_assign:${scheduleId}:${targetUserId}:${Date.now()}`,
+                senderId: actingUser.id
+            });
+        } catch (notifErr) {
+            console.error('Auto vessel duty notification skipped:', notifErr.message);
+        }
+    }
 
     return {
         id: updatedRow.id,

@@ -20,6 +20,7 @@ router.put('/attendance/members/:userId/dates/:date', requireRole('ADMIN'), food
 router.post('/attendance/bulk', requireRole('ADMIN'), foodController.adminBulkAttendance);
 router.get('/leaves', requireRole('ADMIN'), foodController.getLeaves);
 router.post('/leaves', requireRole('ADMIN'), foodController.createLeave);
+router.patch('/leaves/:id', requireRole('ADMIN'), foodController.updateLeave);
 router.patch('/leaves/:id/cancel', requireRole('ADMIN'), foodController.cancelLeave);
 
 module.exports = router;

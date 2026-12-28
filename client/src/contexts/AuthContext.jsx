@@ -61,11 +61,27 @@ export function AuthProvider({ children }) {
 
   const logoutUser = async () => {
     try {
+      let pushEndpoint = null;
+      if (typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window) {
+        try {
+          const reg = await navigator.serviceWorker.getRegistration('/sw.js');
+          if (reg) {
+            const sub = await reg.pushManager.getSubscription();
+            if (sub) {
+              pushEndpoint = sub.endpoint;
+            }
+          }
+        } catch {
+          // Ignore service worker lookup errors during logout
+        }
+      }
+
       await apiFetch('/api/v1/auth/logout', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
-        }
+        },
+        body: JSON.stringify({ pushEndpoint })
       });
     } catch (error) {
       console.error('Logout error:', error);

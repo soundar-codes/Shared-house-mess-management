@@ -167,9 +167,16 @@ describe('Automatic Billing & Scheduler Integration', () => {
     });
 
     test('8. /api/v1/billing/members/cycles reflects isBillGenerated status accurately', async () => {
-        const res = await request(app)
-            .get('/api/v1/billing/members/cycles')
-            .set('Cookie', adminCookie);
+        jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+        jest.setSystemTime(new Date('2026-10-20T06:00:00Z'));
+        let res;
+        try {
+            res = await request(app)
+                .get('/api/v1/billing/members/cycles')
+                .set('Cookie', adminCookie);
+        } finally {
+            jest.useRealTimers();
+        }
         expect(res.status).toBe(200);
         expect(res.body.members).toBeDefined();
         expect(res.body.members.length).toBe(4);

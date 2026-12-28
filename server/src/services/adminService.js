@@ -3,6 +3,7 @@ const { getActiveFoodConfig } = require('./foodService');
 const { getLatestAutomationStatus, getBills, getMemberCycleSummary, calculateIntervalBreakdown } = require('./billingService');
 const { getKolkataDateParts } = require('../utils/dateUtils');
 const { hashPassword } = require('./authService');
+const { normalizeIndianPhoneNumber } = require('../utils/whatsappUtils');
 
 /**
  * Returns complete Admin Overview statistics and metrics.
@@ -133,6 +134,7 @@ async function getAdminMembers(householdId) {
         `SELECT 
             u.id, 
             u.name, 
+            u.whatsapp_phone,
             u.created_at,
             hm.role, 
             hm.is_active,
@@ -169,6 +171,7 @@ async function getAdminMembers(householdId) {
         return {
             id: m.id,
             name: m.name,
+            whatsappPhone: m.whatsapp_phone || null,
             role: m.role,
             isActive: m.is_active,
             messStartDate: m.mess_start_date,
@@ -194,7 +197,7 @@ async function updateMemberAccount(householdId, targetUserId, updates, actingUse
         await client.query('BEGIN');
 
         const memberRes = await client.query(
-            `SELECT hm.user_id, hm.role, hm.is_active, u.name
+            `SELECT hm.user_id, hm.role, hm.is_active, u.name, u.whatsapp_phone
              FROM household_memberships hm
              JOIN users u ON hm.user_id = u.id
              WHERE hm.household_id = $1 AND hm.user_id = $2
@@ -211,6 +214,10 @@ async function updateMemberAccount(householdId, targetUserId, updates, actingUse
         const currentMember = memberRes.rows[0];
         const newRole = updates.role !== undefined ? updates.role : currentMember.role;
         const newIsActive = updates.isActive !== undefined ? Boolean(updates.isActive) : currentMember.is_active;
+        const hasPhoneUpdate = updates.whatsappPhone !== undefined;
+        const newWhatsappPhone = hasPhoneUpdate
+            ? normalizeIndianPhoneNumber(updates.whatsappPhone)
+            : currentMember.whatsapp_phone;
 
         if (!['ADMIN', 'MEMBER'].includes(newRole)) {
             const error = new Error("Role must be 'ADMIN' or 'MEMBER'");
@@ -239,6 +246,13 @@ async function updateMemberAccount(householdId, targetUserId, updates, actingUse
             [newRole, newIsActive, householdId, targetUserId]
         );
 
+        if (hasPhoneUpdate) {
+            await client.query(
+                `UPDATE users SET whatsapp_phone = $1 WHERE id = $2`,
+                [newWhatsappPhone, targetUserId]
+            );
+        }
+
         // Audit log
         await client.query(
             `INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, reason, details)
@@ -264,6 +278,7 @@ async function updateMemberAccount(householdId, targetUserId, updates, actingUse
         return {
             ...row,
             userId: row.user_id,
+            whatsappPhone: newWhatsappPhone || null,
             isActive: row.is_active,
             messStartDate: row.mess_start_date
         };
@@ -278,7 +293,7 @@ async function updateMemberAccount(householdId, targetUserId, updates, actingUse
 /**
  * Creates a new member in the household (Admin only).
  */
-async function createHouseholdMember(householdId, { userId, name, password, role = 'MEMBER', messStartDate }, actingUser) {
+async function createHouseholdMember(householdId, { userId, name, password, role = 'MEMBER', messStartDate, whatsappPhone }, actingUser) {
     if (actingUser.role !== 'ADMIN') {
         const error = new Error('Forbidden: Only administrators can add household members');
         error.status = 403;
@@ -297,6 +312,8 @@ async function createHouseholdMember(householdId, { userId, name, password, role
         throw error;
     }
 
+    const normalizedWhatsappPhone = normalizeIndianPhoneNumber(whatsappPhone);
+
     const client = await db.pool.connect();
     try {
         await client.query('BEGIN');
@@ -313,9 +330,9 @@ async function createHouseholdMember(householdId, { userId, name, password, role
 
         // Insert into users
         await client.query(
-            `INSERT INTO users (id, name, password_hash)
-             VALUES ($1, $2, $3)`,
-            [userId, name, passwordHash]
+            `INSERT INTO users (id, name, password_hash, whatsapp_phone)
+             VALUES ($1, $2, $3, $4)`,
+            [userId, name, passwordHash, normalizedWhatsappPhone]
         );
 
         // Insert into household_memberships
@@ -344,6 +361,7 @@ async function createHouseholdMember(householdId, { userId, name, password, role
         return {
             id: userId,
             name,
+            whatsappPhone: normalizedWhatsappPhone,
             role: hmRes.rows[0].role,
             isActive: hmRes.rows[0].is_active,
             messStartDate: hmRes.rows[0].mess_start_date,

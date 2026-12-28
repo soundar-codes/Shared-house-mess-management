@@ -10,6 +10,8 @@ import { apiFetch } from '../services/apiClient';
 export default function Settings() {
   const { user } = useAuth();
   const [config, setConfig] = useState(null);
+  const [waConsent, setWaConsent] = useState(null);
+  const [consentSaving, setConsentSaving] = useState(false);
 
   useEffect(() => {
     apiFetch('/api/v1/food/config')
@@ -18,7 +20,31 @@ export default function Settings() {
         if (data?.config) setConfig(data.config);
       })
       .catch(err => console.error('Error fetching food config:', err));
+
+    apiFetch('/api/v1/whatsapp/my-consent')
+      .then(res => res.ok ? res.json() : null)
+      .then(data => {
+        if (data?.consent) setWaConsent(data.consent);
+      })
+      .catch(() => {});
   }, []);
+
+  const handleConsentChange = async (consent, optedOut) => {
+    setConsentSaving(true);
+    try {
+      const res = await apiFetch('/api/v1/whatsapp/my-consent', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ consent, optedOut })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.consent) setWaConsent(data.consent);
+      }
+    } finally {
+      setConsentSaving(false);
+    }
+  };
 
   const dailyRateRupees = config ? (config.default_rate_paise / 100) : 130;
 
@@ -79,6 +105,33 @@ export default function Settings() {
             <label style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', display: 'block' }}>Timezone</label>
             <strong>Asia/Kolkata (+05:30)</strong>
           </div>
+        </div>
+      </Card>
+
+      <Card title="💬 Automated WhatsApp Consent" style={{ marginBottom: '1.5rem' }}>
+        <p style={{ fontSize: '0.9rem', color: 'var(--color-text-muted)', marginBottom: '0.75rem' }}>
+          Control whether you consent to receive automated WhatsApp messages (when Official WhatsApp Cloud API is enabled). You can opt out at any time.
+        </p>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+          <Badge variant={waConsent?.optedOut ? 'danger' : waConsent?.consent ? 'success' : 'neutral'}>
+            {waConsent?.optedOut ? 'Opted Out' : waConsent?.consent ? 'Consented' : 'Not Consented'}
+          </Badge>
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={consentSaving}
+            onClick={() => handleConsentChange(true, false)}
+          >
+            Grant WhatsApp Consent
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={consentSaving}
+            onClick={() => handleConsentChange(false, true)}
+          >
+            Opt Out of WhatsApp
+          </Button>
         </div>
       </Card>
 

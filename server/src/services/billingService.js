@@ -1,4 +1,5 @@
 const db = require('../utils/db');
+const notificationService = require('./notificationService');
 const { 
     getMonthBoundaries, 
     getKolkataDateParts, 
@@ -6,6 +7,7 @@ const {
     getCurrentBillingCycle, 
     getDatesInInterval 
 } = require('../utils/dateUtils');
+const whatsappService = require('./whatsappService');
 
 /**
  * Returns all configured food rates for a household.
@@ -820,6 +822,35 @@ async function recordPayment(householdId, billId, { amountPaise, idempotencyKey,
         );
 
         await client.query('COMMIT');
+
+        try {
+            if (newPayment.status === 'VALID' && bill.user_id) {
+                const rupees = (parsedAmount / 100).toFixed(2);
+                await notificationService.sendPersonalNotification({
+                    userId: bill.user_id,
+                    householdId,
+                    title: 'Payment Recorded',
+                    message: `Your mess payment of ₹${rupees} has been recorded successfully.`,
+                    category: 'PAYMENT',
+                    linkUrl: '/billing',
+                    deduplicationKey: `bill_payment:${newPayment.id}:${bill.user_id}`,
+                    senderId: actingUser.id
+                });
+            }
+        } catch (notifErr) {
+            console.error('Auto payment notification skipped:', notifErr.message);
+        }
+
+        let whatsappNotification = null;
+        try {
+            if (newPayment.status === 'VALID') {
+                whatsappNotification = await whatsappService.preparePaymentNotification(householdId, newPayment.id, actingUser);
+            }
+        } catch (waErr) {
+            // Non-fatal: payment succeeded and must remain committed even if WhatsApp preparation fails
+            console.error('WhatsApp payment notification prep skipped:', waErr.message);
+        }
+
         return {
             id: newPayment.id,
             billId: newPayment.bill_id,
@@ -827,7 +858,8 @@ async function recordPayment(householdId, billId, { amountPaise, idempotencyKey,
             idempotencyKey: newPayment.idempotency_key,
             status: newPayment.status,
             createdAt: newPayment.created_at,
-            isIdempotentReplay: false
+            isIdempotentReplay: false,
+            whatsappNotification
         };
     } catch (err) {
         await client.query('ROLLBACK');

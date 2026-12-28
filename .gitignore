@@ -125,3 +125,5 @@ server/dist/
 *.key
 *.sqlite
 *.sqlite3
+.vercel
+.env*

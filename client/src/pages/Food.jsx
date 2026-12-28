@@ -3,6 +3,9 @@ import PageHeader from '../components/PageHeader';
 import Card from '../components/Card';
 import Button from '../components/Button';
 import Badge from '../components/Badge';
+import DailyMenuPanel from '../components/DailyMenuPanel';
+import WhatsAppNotificationModal from '../components/WhatsAppNotificationModal';
+import { AFFECTED_MEAL_OPTIONS } from '../utils/whatsappClientUtils';
 import { getKolkataDateString, getNextDayString, getFoodActionState } from '../utils/foodRules';
 import { useAuth } from '../contexts/AuthContext';
 import { apiFetch } from '../services/apiClient';
@@ -25,6 +28,7 @@ export default function Food() {
   // Admin declaration form state
   const [declDate, setDeclDate] = useState('');
   const [declReason, setDeclReason] = useState('');
+  const [declMeals, setDeclMeals] = useState('all');
   const [declSubmitting, setDeclSubmitting] = useState(false);
   const [declError, setDeclError] = useState(null);
   const [declSuccess, setDeclSuccess] = useState(null);
@@ -55,10 +59,14 @@ export default function Food() {
     userId: 'ALL',
     startDate: '2026-10-15',
     endDate: '2026-10-21',
-    reason: 'Scheduled household leave'
+    reason: 'Scheduled household leave',
+    affectedMeals: 'all'
   });
   const [leaveSubmitting, setLeaveSubmitting] = useState(false);
   const [confirmingBulkLeave, setConfirmingBulkLeave] = useState(false);
+  const [editingLeave, setEditingLeave] = useState(null);
+  const [editLeaveSubmitting, setEditLeaveSubmitting] = useState(false);
+  const [whatsappModalNotifications, setWhatsappModalNotifications] = useState([]);
 
   // Admin Single Attendance Edit Modal
   const [editingAttendance, setEditingAttendance] = useState(null); // { member, date, currentStatus }
@@ -213,7 +221,7 @@ export default function Food() {
       const res = await apiFetch('/api/v1/food/unavailable', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ date: declDate, reason: declReason.trim() })
+        body: JSON.stringify({ date: declDate, reason: declReason.trim(), affectedMeals: declMeals })
       });
 
       if (res.status === 401) {
@@ -226,9 +234,14 @@ export default function Food() {
         throw new Error(data.error?.message || 'Failed to declare mess food unavailable');
       }
 
+      const data = await res.json();
       setDeclDate('');
       setDeclReason('');
+      setDeclMeals('all');
       setDeclSuccess('Mess food unavailability declared successfully.');
+      if (data.declaration?.whatsappNotification) {
+        setWhatsappModalNotifications([data.declaration.whatsappNotification]);
+      }
       await fetchData();
     } catch (err) {
       setDeclError(err.message);
@@ -266,8 +279,12 @@ export default function Food() {
         throw new Error(data.error?.message || 'Failed to revoke declaration');
       }
 
+      const data = await res.json();
       setRevokingDate(null);
       setRevokeReason('');
+      if (data.declaration?.whatsappNotification) {
+        setWhatsappModalNotifications([data.declaration.whatsappNotification]);
+      }
       await fetchData();
     } catch (err) {
       setRevokeError(err.message);
@@ -322,7 +339,8 @@ export default function Food() {
           userIds: leaveForm.userId,
           startDate: leaveForm.startDate,
           endDate: leaveForm.endDate,
-          reason: leaveForm.reason
+          reason: leaveForm.reason,
+          affectedMeals: leaveForm.affectedMeals
         })
       });
 
@@ -332,8 +350,15 @@ export default function Food() {
       }
 
       const data = await res.json();
-      setAttendanceMessage(`Successfully created leave period from ${leaveForm.startDate} to ${leaveForm.endDate} for ${data.affectedMembersCount} member(s). Normal mess food will resume on the day following ${leaveForm.endDate}.`);
+      const bulkCount = data.whatsappNotifications?.length || 0;
+      setAttendanceMessage(
+        `Successfully created leave period from ${leaveForm.startDate} to ${leaveForm.endDate} for ${data.affectedMembersCount} member(s).` +
+        (bulkCount > 1 ? ` Prepared ${bulkCount} WhatsApp notifications (review each in the modal or WhatsApp Center).` : ' Normal mess food will resume on the day following ' + leaveForm.endDate + '.')
+      );
       setConfirmingBulkLeave(false);
+      if (bulkCount > 0) {
+        setWhatsappModalNotifications(data.whatsappNotifications);
+      }
       await fetchAttendanceAndLeaves();
       await fetchData();
     } catch (err) {
@@ -361,11 +386,52 @@ export default function Food() {
         throw new Error(d.error?.message || 'Failed to cancel leave');
       }
 
+      const data = await res.json();
       setAttendanceMessage('Leave period cancelled and member attendance restored to Food Required.');
+      if (data.whatsappNotification) {
+        setWhatsappModalNotifications([data.whatsappNotification]);
+      }
       await fetchAttendanceAndLeaves();
       await fetchData();
     } catch (err) {
       setAttendanceError(err.message);
+    }
+  };
+
+  // Admin Update Leave Period
+  const handleUpdateLeave = async (e) => {
+    e.preventDefault();
+    if (!editingLeave) return;
+    setEditLeaveSubmitting(true);
+    setAttendanceError(null);
+    setAttendanceMessage(null);
+    try {
+      const res = await apiFetch(`/api/v1/food/leaves/${editingLeave.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          startDate: editingLeave.startDate,
+          endDate: editingLeave.endDate,
+          reason: editingLeave.reason,
+          affectedMeals: editingLeave.affectedMeals
+        })
+      });
+      if (!res.ok) {
+        const d = await res.json();
+        throw new Error(d.error?.message || 'Failed to update leave period');
+      }
+      const data = await res.json();
+      setEditingLeave(null);
+      setAttendanceMessage('Leave period updated successfully.');
+      if (data.whatsappNotification) {
+        setWhatsappModalNotifications([data.whatsappNotification]);
+      }
+      await fetchAttendanceAndLeaves();
+      await fetchData();
+    } catch (err) {
+      setAttendanceError(err.message);
+    } finally {
+      setEditLeaveSubmitting(false);
     }
   };
 
@@ -395,6 +461,8 @@ export default function Food() {
         title="Food" 
         description="Manage your daily food requirement and cancellations." 
       />
+
+      <DailyMenuPanel />
 
       <div className="food-grid">
         <div className="food-main">
@@ -505,6 +573,20 @@ export default function Food() {
                     onChange={(e) => setDeclReason(e.target.value)}
                     required
                   />
+                </div>
+
+                <div className="form-group mb-3">
+                  <label htmlFor="unavail-meals-select" className="form-label">Affected Meals:</label>
+                  <select
+                    id="unavail-meals-select"
+                    className="form-input"
+                    value={declMeals}
+                    onChange={(e) => setDeclMeals(e.target.value)}
+                  >
+                    {AFFECTED_MEAL_OPTIONS.map(opt => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </select>
                 </div>
 
                 {declError && <p className="error-text mb-3">{declError}</p>}
@@ -711,6 +793,19 @@ export default function Food() {
                   </div>
 
                   <div className="form-group mb-3">
+                    <label className="form-label" style={{ fontSize: '0.8rem' }}>Affected Meals:</label>
+                    <select
+                      className="form-input"
+                      value={leaveForm.affectedMeals}
+                      onChange={(e) => setLeaveForm(prev => ({ ...prev, affectedMeals: e.target.value }))}
+                    >
+                      {AFFECTED_MEAL_OPTIONS.map(opt => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="form-group mb-3">
                     <label className="form-label" style={{ fontSize: '0.8rem' }}>Reason:</label>
                     <input
                       type="text"
@@ -753,15 +848,31 @@ export default function Food() {
                           </div>
                         </div>
 
-                        <div>
+                        <div style={{ display: 'flex', gap: '0.4rem' }}>
                           {l.status === 'ACTIVE' ? (
-                            <Button 
-                              variant="danger" 
-                              size="sm" 
-                              onClick={() => handleCancelLeave(l.id)}
-                            >
-                              Cancel Leave
-                            </Button>
+                            <>
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => setEditingLeave({
+                                  id: l.id,
+                                  memberName: attendanceData.members.find(m => m.id === l.user_id)?.name || l.user_id,
+                                  startDate: l.start_date,
+                                  endDate: l.end_date,
+                                  reason: l.reason || '',
+                                  affectedMeals: l.affected_meals || 'all'
+                                })}
+                              >
+                                Edit
+                              </Button>
+                              <Button 
+                                variant="danger" 
+                                size="sm" 
+                                onClick={() => handleCancelLeave(l.id)}
+                              >
+                                Cancel Leave
+                              </Button>
+                            </>
                           ) : (
                             <span style={{ fontSize: '0.75rem', color: '#9ca3af', fontStyle: 'italic' }}>Cancelled</span>
                           )}
@@ -1015,6 +1126,80 @@ export default function Food() {
             </form>
           </div>
         </div>
+      )}
+
+      {/* Edit Leave Modal */}
+      {editingLeave && (
+        <div className="modal-overlay">
+          <div className="modal-content">
+            <h3 className="modal-title">Edit Leave: {editingLeave.memberName}</h3>
+            <form onSubmit={handleUpdateLeave}>
+              <div className="modal-body">
+                <div className="form-group mb-2">
+                  <label className="form-label">Start Date</label>
+                  <input
+                    type="date"
+                    className="form-input"
+                    value={editingLeave.startDate}
+                    onChange={(e) => setEditingLeave(prev => ({ ...prev, startDate: e.target.value }))}
+                    required
+                  />
+                </div>
+                <div className="form-group mb-2">
+                  <label className="form-label">End Date (Inclusive)</label>
+                  <input
+                    type="date"
+                    className="form-input"
+                    value={editingLeave.endDate}
+                    onChange={(e) => setEditingLeave(prev => ({ ...prev, endDate: e.target.value }))}
+                    required
+                  />
+                </div>
+                <div className="form-group mb-2">
+                  <label className="form-label">Affected Meals</label>
+                  <select
+                    className="form-input"
+                    value={editingLeave.affectedMeals}
+                    onChange={(e) => setEditingLeave(prev => ({ ...prev, affectedMeals: e.target.value }))}
+                  >
+                    {AFFECTED_MEAL_OPTIONS.map(opt => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="form-group mb-2">
+                  <label className="form-label">Reason</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    value={editingLeave.reason}
+                    onChange={(e) => setEditingLeave(prev => ({ ...prev, reason: e.target.value }))}
+                  />
+                </div>
+              </div>
+              <div className="modal-footer">
+                <Button type="button" variant="secondary" onClick={() => setEditingLeave(null)} disabled={editLeaveSubmitting}>
+                  Cancel
+                </Button>
+                <Button type="submit" variant="primary" disabled={editLeaveSubmitting}>
+                  {editLeaveSubmitting ? 'Saving...' : 'Save Leave Changes'}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {whatsappModalNotifications.length > 0 && (
+        <WhatsAppNotificationModal
+          notificationsList={whatsappModalNotifications}
+          onClose={() => setWhatsappModalNotifications([])}
+          onUpdated={(updated) => {
+            setWhatsappModalNotifications(prev =>
+              prev.map(item => (item.id === updated.id ? updated : item))
+            );
+          }}
+        />
       )}
     </div>
   );
