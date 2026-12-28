@@ -79,6 +79,19 @@ async function registerDevice({ userId, householdId, subscription, deviceLabel =
         throw err;
     }
 
+    const existingRes = await db.query(
+        `SELECT id, user_id FROM browser_devices WHERE endpoint = $1`,
+        [subscription.endpoint.trim()]
+    );
+    if (existingRes.rowCount > 0 && existingRes.rows[0].user_id !== userId) {
+        await db.query(
+            `UPDATE push_queue
+             SET status = 'CANCELLED_STALE', last_error = 'Device reassigned to another account', updated_at = CURRENT_TIMESTAMP
+             WHERE device_id = $1 AND user_id = $2 AND status IN ('QUEUED', 'FAILED')`,
+            [existingRes.rows[0].id, existingRes.rows[0].user_id]
+        );
+    }
+
     const res = await db.query(
         `INSERT INTO browser_devices (
             user_id, household_id, endpoint, p256dh_key, auth_key, device_label, user_agent, is_active, last_seen_at
@@ -118,6 +131,14 @@ async function unregisterDevice(userId, endpoint = null) {
              RETURNING id`,
             [userId, endpoint]
         );
+        if (res.rowCount > 0) {
+            await db.query(
+                `UPDATE push_queue
+                 SET status = 'CANCELLED_STALE', last_error = 'User logged out or disabled push', updated_at = CURRENT_TIMESTAMP
+                 WHERE device_id = $1 AND user_id = $2 AND status IN ('QUEUED', 'FAILED')`,
+                [res.rows[0].id, userId]
+            );
+        }
         return res.rowCount;
     }
     const res = await db.query(
@@ -127,6 +148,14 @@ async function unregisterDevice(userId, endpoint = null) {
          RETURNING id`,
         [userId]
     );
+    if (res.rowCount > 0) {
+        await db.query(
+            `UPDATE push_queue
+             SET status = 'CANCELLED_STALE', last_error = 'User logged out or disabled all devices', updated_at = CURRENT_TIMESTAMP
+             WHERE user_id = $1 AND status IN ('QUEUED', 'FAILED')`,
+            [userId]
+        );
+    }
     return res.rowCount;
 }
 
@@ -231,6 +260,22 @@ async function sendQueueItem(queueRow, deviceRow) {
     }
 }
 
+function sanitizeLockScreenBody(category, rawBody) {
+    const cat = String(category || 'GENERAL').toUpperCase();
+    if (cat.includes('PAYMENT') || cat.includes('BILL')) {
+        return 'You have a new billing or payment update. Open the app to view details.';
+    }
+    if (cat.includes('EXPENSE')) {
+        return 'You have a new shared expense update. Open the app to view details.';
+    }
+    // Strip any accidental rupee/amount details from lock-screen preview
+    const text = String(rawBody || 'You have a new household update.');
+    if (/₹\s*\d|rs\.?\s*\d/i.test(text)) {
+        return 'You have a new household update. Open the app to view details.';
+    }
+    return text.slice(0, 240);
+}
+
 async function enqueueAndSendPush({
     notificationId = null,
     userId,
@@ -256,10 +301,10 @@ async function enqueueAndSendPush({
         return { skipped: false, reason: 'NO_ACTIVE_DEVICES', sent: 0, queued: 0 };
     }
 
-    // Privacy-friendly lock-screen payload: concise and non-sensitive
+    // Privacy-friendly lock-screen payload: concise and never exposes financial details
     const payload = {
         title: String(title || 'Shared House').slice(0, 120),
-        body: String(body || 'You have a new household update.').slice(0, 240),
+        body: sanitizeLockScreenBody(category, body),
         url: linkUrl || '/notifications',
         category,
         tag: tag || (notificationId ? `notif-${notificationId}` : `cat-${category}`),
@@ -303,13 +348,13 @@ async function retryFailedPushes() {
                    JOIN browser_devices bd2 ON bd2.id = pq2.device_id
                    WHERE pq2.status = 'FAILED'
                      AND pq2.attempts < pq2.max_attempts
-                     AND bd2.is_active = TRUE
                      AND (pq2.next_retry_at IS NULL OR pq2.next_retry_at <= CURRENT_TIMESTAMP)
                    ORDER BY pq2.created_at ASC
                    LIMIT 50
                    FOR UPDATE OF pq2 SKIP LOCKED
                )
-             RETURNING pq.*, bd.endpoint, bd.p256dh_key, bd.auth_key`
+             RETURNING pq.*, bd.endpoint, bd.p256dh_key, bd.auth_key,
+                       bd.user_id AS device_user_id, bd.household_id AS device_household_id, bd.is_active AS device_is_active`
         );
         claimedRows = claimRes.rows;
         await client.query('COMMIT');
@@ -322,6 +367,30 @@ async function retryFailedPushes() {
 
     const outcomes = [];
     for (const row of claimedRows) {
+        // Recheck device ownership, active subscription, household membership, and notification preferences
+        if (!row.device_is_active || row.device_user_id !== row.user_id) {
+            await db.query(
+                `UPDATE push_queue SET status = 'CANCELLED_STALE', last_error = 'Device inactive or reassigned', updated_at = CURRENT_TIMESTAMP WHERE id = $1`,
+                [row.id]
+            );
+            outcomes.push({ queueId: row.id, status: 'CANCELLED_STALE' });
+            continue;
+        }
+
+        const memRes = await db.query(
+            `SELECT 1 FROM household_memberships WHERE user_id = $1 AND household_id = $2`,
+            [row.user_id, row.device_household_id]
+        );
+        const prefAllowed = await shouldSendPushForUser(row.user_id, row.payload?.category || 'GENERAL');
+        if (memRes.rowCount === 0 || !prefAllowed) {
+            await db.query(
+                `UPDATE push_queue SET status = 'CANCELLED_STALE', last_error = 'Membership inactive or push disabled', updated_at = CURRENT_TIMESTAMP WHERE id = $1`,
+                [row.id]
+            );
+            outcomes.push({ queueId: row.id, status: 'CANCELLED_STALE' });
+            continue;
+        }
+
         const outcome = await sendQueueItem(row, {
             id: row.device_id,
             endpoint: row.endpoint,

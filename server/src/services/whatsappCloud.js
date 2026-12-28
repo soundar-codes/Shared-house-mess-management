@@ -261,20 +261,27 @@ async function dispatchWhatsAppForUser({
     }
 
     const userRes = await db.query(
-        `SELECT whatsapp_phone, whatsapp_consent, whatsapp_opted_out FROM users WHERE id = $1`,
-        [userId]
+        `SELECT u.whatsapp_phone, u.whatsapp_consent, u.whatsapp_opted_out, u.whatsapp_phone_verified,
+                hm.role AS member_role
+         FROM users u
+         LEFT JOIN household_memberships hm ON hm.user_id = u.id AND hm.household_id = $2
+         WHERE u.id = $1`,
+        [userId, householdId]
     );
     if (userRes.rowCount === 0) return null;
     const u = userRes.rows[0];
 
     let initialStatus = 'QUEUED';
     let skipReason = null;
-    if (u.whatsapp_opted_out) {
+    if (!u.member_role) {
+        initialStatus = 'SKIPPED_NO_CONSENT';
+        skipReason = 'User is not an active member of this household';
+    } else if (u.whatsapp_opted_out) {
         initialStatus = 'SKIPPED_OPTED_OUT';
         skipReason = 'Member opted out of automated WhatsApp messages';
-    } else if (!u.whatsapp_consent || !u.whatsapp_phone) {
+    } else if (!u.whatsapp_consent || !u.whatsapp_phone || !u.whatsapp_phone_verified) {
         initialStatus = 'SKIPPED_NO_CONSENT';
-        skipReason = !u.whatsapp_phone ? 'No verified phone number' : 'Member consent not granted';
+        skipReason = !u.whatsapp_phone ? 'No phone number' : (!u.whatsapp_phone_verified ? 'Phone number not verified' : 'Member consent not granted');
     }
 
     const qRes = await db.query(
@@ -379,7 +386,7 @@ async function retryFailedWhatsApp() {
         }
 
         const checkRes = await db.query(
-            `SELECT u.whatsapp_phone, u.whatsapp_consent, u.whatsapp_opted_out,
+            `SELECT u.whatsapp_phone, u.whatsapp_consent, u.whatsapp_opted_out, u.whatsapp_phone_verified,
                     hm.role AS member_role,
                     np.push_enabled, np.food_reminders, np.chore_reminders, np.payment_reminders, np.expense_updates, np.announcements
              FROM users u
@@ -409,9 +416,9 @@ async function retryFailedWhatsApp() {
             continue;
         }
 
-        if (!u.whatsapp_consent || !u.whatsapp_phone) {
+        if (!u.whatsapp_consent || !u.whatsapp_phone || !u.whatsapp_phone_verified) {
             await db.query(
-                `UPDATE whatsapp_delivery_queue SET status = 'SKIPPED_NO_CONSENT', last_error = 'Missing consent or phone', updated_at = CURRENT_TIMESTAMP WHERE id = $1`,
+                `UPDATE whatsapp_delivery_queue SET status = 'SKIPPED_NO_CONSENT', last_error = 'Missing consent or verified phone', updated_at = CURRENT_TIMESTAMP WHERE id = $1`,
                 [row.id]
             );
             outcomes.push({ id: row.id, status: 'SKIPPED_NO_CONSENT' });

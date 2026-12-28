@@ -275,6 +275,36 @@ describe('Household Hub Integration & Acceptance Suite (Real PostgreSQL)', () =>
             .set('Cookie', [`session_token=${sessB}`]);
         expect(devAfterLogout.body.devices).toHaveLength(0);
 
+        // Lock-screen privacy: financial push payload must not expose rupee amounts
+        await webPushService.registerDevice({ userId: users.B, householdId: hh1Id, subscription: sub, deviceLabel: 'B Chrome' });
+        mockWebPush.sendNotification.mockClear();
+        await notificationService.sendPersonalNotification({
+            userId: users.B,
+            householdId: hh1Id,
+            title: 'Payment Reminder',
+            message: 'Your outstanding balance is ₹1,250.00.',
+            category: 'PAYMENT'
+        });
+        const sentPayload = JSON.parse(mockWebPush.sendNotification.mock.calls[0][1]);
+        expect(sentPayload.body).not.toContain('₹');
+        expect(sentPayload.body).not.toContain('1,250');
+
+        // Stale push cancellation on device reassignment (account switch)
+        mockWebPush.sendNotification.mockRejectedValueOnce({ statusCode: 500, message: 'Transient error' });
+        await notificationService.sendPersonalNotification({
+            userId: users.B,
+            householdId: hh1Id,
+            title: 'Stale Queue Test',
+            message: 'Should cancel if device reassigned'
+        });
+        // Reassign same endpoint to user C -> B's FAILED push must become CANCELLED_STALE
+        await webPushService.registerDevice({ userId: users.C, householdId: hh1Id, subscription: sub, deviceLabel: 'C Chrome Reassigned' });
+        const staleCheck = await db.query(
+            `SELECT status FROM push_queue WHERE user_id = $1 AND status = 'CANCELLED_STALE'`,
+            [users.B]
+        );
+        expect(staleCheck.rowCount).toBeGreaterThanOrEqual(1);
+
         // 410 Gone automatic expired subscription cleanup
         await webPushService.registerDevice({ userId: users.C, householdId: hh1Id, subscription: sub, deviceLabel: 'C Chrome' });
         mockWebPush.sendNotification.mockRejectedValueOnce({ statusCode: 410, message: 'Gone' });

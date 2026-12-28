@@ -18,9 +18,9 @@ describe('WhatsApp Automation & Multi-Channel Notification Engine', () => {
         hhId = h.rows[0].id;
 
         await db.query(
-            `INSERT INTO users (id, name, username, whatsapp_phone) VALUES
-             ($1, 'WA Auto Admin', 'wa_auto_admin', '+919876543210'),
-             ($2, 'WA Auto Member', 'wa_auto_member', '+919876543211')`,
+            `INSERT INTO users (id, name, username, whatsapp_phone, whatsapp_phone_verified) VALUES
+             ($1, 'WA Auto Admin', 'wa_auto_admin', '+919876543210', TRUE),
+             ($2, 'WA Auto Member', 'wa_auto_member', '+919876543211', TRUE)`,
             [adminId, memberId]
         );
         await db.query(
