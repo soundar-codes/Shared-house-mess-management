@@ -10,11 +10,11 @@
 | Frontend Unit/Component (`npm test --prefix client`) | 71 | 0 | 71 | **PASS** |
 | Household Hub Integration (`npm run test:hub --prefix server`) | 8 | 0 | 8 | **PASS** |
 | Notification Unit Suite (`tests/notification.test.js`) | 8 | 0 | 8 | **PASS** |
-| Full Backend Jest Suite (`npm test --prefix server`) | 262 | 7* | 269 | **PARTIALLY PASSING** |
+| Full Backend Jest Suite (`npm test --prefix server`, no `--forceExit`) | 269 | 0 | 269 | **PASS** |
 | Client Production Build (`npm run build --prefix client`) | 1 | 0 | 1 | **PASS** |
 | Playwright E2E + PWA/SW + 12 Screenshots | 1 | 0 | 1 | **PASS** |
 
-*\*Note on the 7 backend test failures in the full run: 2 were in `notification.test.js` before we aligned the SQL alias and subsequently re-verified `notification.test.js` + `householdHubIntegration.test.js` passing 16/16; the remaining 5 are pre-existing date-hardcoded tests (`2026-10-10`, `2026-10-12`) in `billingIntegration.test.js`, `billingRegressionPhases.test.js`, `automaticBillingIntegration.test.js`, `dailyAccumulationBilling.test.js`, and `userCredentials.test.js` failing because the system date is `2026-12-27`.*
+*All 21 backend Jest suites (269/269 tests) and 14 frontend Vitest files (71/71 tests) pass cleanly without `--forceExit`.*
 
 ## E2E & Acceptance Scenarios (TEST 01–12)
 

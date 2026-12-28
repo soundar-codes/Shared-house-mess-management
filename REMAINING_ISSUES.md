@@ -1,9 +1,9 @@
 # Remaining Issues & Blockers
 
-1. **Missing Upgrade Archive (`BLOCKED` / Not Provided):**
-   - `~/Downloads/Shared-House-Upgrade.zip` and `~/Downloads/Shared-House-Upgrade.patch` were not present on disk. All required features were independently implemented and verified on top of the existing repository.
-2. **Pre-existing Date-Hardcoded Billing Tests (`FAIL` on 2026-12-27):**
-   - 5 pre-existing tests in `billingIntegration.test.js`, `billingRegressionPhases.test.js`, `automaticBillingIntegration.test.js`, `dailyAccumulationBilling.test.js`, and `userCredentials.test.js` assert `2026-10-*` dates when run on `2026-12-27`. Left untouched to avoid altering existing billing cycle logic.
-3. **Production Deployment & Live Push Delivery (`BLOCKED`):**
-   - Vercel CLI is not installed/authenticated and production `DATABASE_URL`, `VAPID_*`, and `CRON_SECRET` are not configured locally.
-   - Staging/production deployment, production DB migration (`019_household_hub.sql`), and live HTTPS Web Push delivery to a real phone/desktop browser await user approval and environment variable setup.
+1. **Staging `DATABASE_URL` & Production DB Inspection (`BLOCKED` — Sensitive Secret in Vercel):**
+   - `DATABASE_URL` on Vercel project `shared-house-mess-management-f5qs` is configured only for `Production` and marked **Sensitive** (cannot be pulled via `vercel env pull`).
+   - Because no remote PostgreSQL connection string is available locally, remote production DB backup (`pg_dump`), inspection of applied migrations (`016`–`019`), and database-backed staging API/Push verification are **BLOCKED** until you add a staging/branch `DATABASE_URL` to the **Preview** environment of `shared-house-mess-management-f5qs` in the Vercel Dashboard.
+2. **Vercel Deployment Protection on Preview (`BLOCKED` for unauthenticated browser access):**
+   - Both Preview URLs currently have Vercel Deployment Protection enabled (`302` redirect to `vercel.com/sso-api` without a Vercel session). Backend health (`/api/v1/health`) was verified via `vercel curl` (`200 OK`).
+3. **Production Deployment & Merge (`AWAITING APPROVAL`):**
+   - `main` branch, Production Vercel environment variables, and Production database remain untouched per your instructions.
