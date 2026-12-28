@@ -103,3 +103,10 @@ export function buildClientClickToChatUrl(phone, message) {
   const normalizedDigits = digits.length === 10 ? `91${digits}` : digits;
   return `https://wa.me/${normalizedDigits}?text=${encodeURIComponent(message || '')}`;
 }
+
+export function buildSmsDraftUrl(phone, message) {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (!digits) return null;
+  const normalizedDigits = digits.length === 10 ? `91${digits}` : digits;
+  return `sms:+${normalizedDigits}?body=${encodeURIComponent(message || '')}`;
+}

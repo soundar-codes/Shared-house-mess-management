@@ -12,6 +12,15 @@ router.patch('/members/:userId/mess-start-date', requireRole('ADMIN'), billingCo
 // Admin-only automation status
 router.get('/automation-status', requireRole('ADMIN'), billingController.getAutomationStatus);
 
+// Custom automatic billing & invoices
+router.post('/custom-invoices/preview', requireRole('ADMIN'), billingController.previewCustomInvoices);
+router.post('/custom-invoices', requireRole('ADMIN'), billingController.createCustomInvoices);
+router.get('/custom-invoices', billingController.listCustomInvoices);
+router.post('/custom-invoices/:id/finalize', requireRole('ADMIN'), billingController.finalizeCustomInvoice);
+router.post('/custom-invoices/:id/pay', requireRole('ADMIN'), billingController.recordCustomInvoicePayment);
+router.get('/custom-invoices/:id/payments', billingController.getCustomInvoicePayments);
+router.get('/custom-invoices/:id/receipt', billingController.getCustomInvoiceReceipt);
+
 // Monthly bill retrieval & details
 router.get('/', billingController.getBills);
 router.get('/:id', billingController.getBillById);

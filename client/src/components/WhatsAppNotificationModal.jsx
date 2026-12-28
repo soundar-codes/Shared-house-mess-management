@@ -10,7 +10,8 @@ import {
   extractUnresolvedPlaceholders,
   copyTextToClipboard,
   getTypeLabel,
-  buildClientClickToChatUrl
+  buildClientClickToChatUrl,
+  buildSmsDraftUrl
 } from '../utils/whatsappClientUtils';
 import './WhatsAppNotificationModal.css';
 
@@ -121,6 +122,7 @@ export default function WhatsAppNotificationModal({
       hasPhone: true,
       phone,
       waUrl: buildClientClickToChatUrl(phone, personalized),
+      smsUrl: buildSmsDraftUrl(phone, personalized),
       unresolvedPlaceholders: actionUnresolved
     };
   });
@@ -520,16 +522,28 @@ export default function WhatsAppNotificationModal({
                     {act.hasPhone ? act.phone : act.warning}
                   </div>
                 </div>
-                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                   {act.hasPhone ? (
-                    <Button
-                      type="button"
-                      variant="primary"
-                      disabled={isCancelled || !messageContent.trim()}
-                      onClick={() => handleOpenIndividual(act)}
-                    >
-                      Open WhatsApp Chat
-                    </Button>
+                    <>
+                      <Button
+                        type="button"
+                        variant="primary"
+                        disabled={isCancelled || !messageContent.trim()}
+                        onClick={() => handleOpenIndividual(act)}
+                      >
+                        Open WhatsApp Chat
+                      </Button>
+                      {act.smsUrl && (
+                        <a
+                          href={act.smsUrl}
+                          className="btn btn-secondary btn-sm"
+                          style={{ display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}
+                          aria-disabled={isCancelled || !messageContent.trim()}
+                        >
+                          📱 Open SMS Draft
+                        </a>
+                      )}
+                    </>
                   ) : (
                     <Link to="/whatsapp" onClick={onClose}>
                       <Button type="button" variant="secondary">Add Phone Number</Button>

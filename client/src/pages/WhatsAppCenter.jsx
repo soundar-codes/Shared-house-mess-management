@@ -16,7 +16,8 @@ import {
   extractUnresolvedPlaceholders,
   formatKolkataTimestamp,
   copyTextToClipboard,
-  getTypeLabel
+  getTypeLabel,
+  buildSmsDraftUrl
 } from '../utils/whatsappClientUtils';
 import './WhatsAppCenter.css';
 
@@ -812,13 +813,22 @@ export default function WhatsAppCenter() {
                             </div>
                           </div>
                           {act.hasPhone ? (
-                            <Button
-                              type="button"
-                              variant="primary"
-                              onClick={() => handleOpenIndividualChat(activePreparedNotification, act)}
-                            >
-                              Open WhatsApp Chat
-                            </Button>
+                            <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                              <Button
+                                type="button"
+                                variant="primary"
+                                onClick={() => handleOpenIndividualChat(activePreparedNotification, act)}
+                              >
+                                Open WhatsApp Chat
+                              </Button>
+                              <a
+                                href={buildSmsDraftUrl(act.phone, activePreparedNotification.messageContent)}
+                                className="btn btn-secondary btn-sm"
+                                style={{ display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}
+                              >
+                                📱 Open SMS Draft
+                              </a>
+                            </div>
                           ) : (
                             <Button type="button" variant="secondary" onClick={() => setActiveTab('contacts')}>
                               Add Number

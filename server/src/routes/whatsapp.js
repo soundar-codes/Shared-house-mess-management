@@ -5,9 +5,10 @@ const { requireAuth, requireRole } = require('../middleware/auth');
 
 router.use(requireAuth);
 
-// Member self-service WhatsApp consent & opt-out
+// Member self-service WhatsApp & SMS consent & opt-out
 router.get('/my-consent', whatsappController.getMyConsent);
 router.put('/my-consent', whatsappController.updateMyConsent);
+router.put('/sms/my-consent', whatsappController.updateMySmsConsent);
 
 // All admin WhatsApp Automation & Notification Center routes require ADMIN role
 router.use(requireRole('ADMIN'));
@@ -15,6 +16,8 @@ router.use(requireRole('ADMIN'));
 router.get('/automation', whatsappController.getAutomationDashboard);
 router.put('/automation', whatsappController.updateAutomationSettings);
 router.post('/automation/retry', whatsappController.retryAutomationDeliveries);
+router.get('/sms/drafts', whatsappController.getSmsDrafts);
+router.post('/sms/retry', whatsappController.retrySmsDeliveries);
 
 router.get('/dashboard', whatsappController.getDashboard);
 
