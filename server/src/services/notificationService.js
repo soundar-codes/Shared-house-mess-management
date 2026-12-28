@@ -1,5 +1,6 @@
 const db = require('../utils/db');
 const webPushService = require('./webPush');
+const whatsappCloud = require('./whatsappCloud');
 
 function mapNotificationRow(row) {
     return {
@@ -160,21 +161,37 @@ async function createNotification(userId, title, message, deduplicationKey = nul
 
     const created = mapNotificationRow(res.rows[0]);
 
-    // Trigger Web Push asynchronously/non-blocking if using default pool (not inside uncommitted tx)
-    if (sendPush && client === db) {
-        try {
-            await webPushService.enqueueAndSendPush({
-                notificationId: created.id,
-                userId: created.userId,
-                title: created.title,
-                body: created.message,
-                category: created.category,
-                linkUrl: created.linkUrl,
-                tag: created.deduplicationKey || `notif-${created.id}`
-            });
-        } catch (err) {
-            // Never fail the notification creation if push provider errors
-            console.error('Web push dispatch error:', err.message);
+    // Trigger Web Push & Official WhatsApp Cloud API asynchronously/non-blocking if using default pool
+    if (client === db) {
+        if (sendPush) {
+            try {
+                await webPushService.enqueueAndSendPush({
+                    notificationId: created.id,
+                    userId: created.userId,
+                    title: created.title,
+                    body: created.message,
+                    category: created.category,
+                    linkUrl: created.linkUrl,
+                    tag: created.deduplicationKey || `notif-${created.id}`
+                });
+            } catch (err) {
+                console.error('Web push dispatch error:', err.message);
+            }
+        }
+        if (options.sendWhatsApp !== false && created.householdId) {
+            try {
+                await whatsappCloud.dispatchWhatsAppForUser({
+                    householdId: created.householdId,
+                    userId: created.userId,
+                    notificationId: created.id,
+                    title: created.title,
+                    message: created.message,
+                    category: created.category,
+                    deduplicationKey: created.deduplicationKey || `wa-notif-${created.id}`
+                });
+            } catch (err) {
+                console.error('WhatsApp Cloud dispatch error:', err.message);
+            }
         }
     }
 

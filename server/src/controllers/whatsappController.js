@@ -1,4 +1,5 @@
 const whatsappService = require('../services/whatsappService');
+const whatsappCloud = require('../services/whatsappCloud');
 
 async function getDashboard(req, res, next) {
     try {
@@ -214,7 +215,58 @@ async function cancelNotification(req, res, next) {
     }
 }
 
+async function getMyConsent(req, res, next) {
+    try {
+        const consent = await whatsappCloud.getMemberConsent(req.user.id);
+        res.status(200).json({ consent });
+    } catch (err) {
+        next(err);
+    }
+}
+
+async function updateMyConsent(req, res, next) {
+    try {
+        const { consent, optedOut } = req.body || {};
+        const updated = await whatsappCloud.updateMemberConsent(req.user.id, { consent, optedOut });
+        res.status(200).json({ consent: updated });
+    } catch (err) {
+        next(err);
+    }
+}
+
+async function getAutomationDashboard(req, res, next) {
+    try {
+        const dashboard = await whatsappCloud.getAutomationDashboard(req.user.householdId);
+        res.status(200).json(dashboard);
+    } catch (err) {
+        next(err);
+    }
+}
+
+async function updateAutomationSettings(req, res, next) {
+    try {
+        const settings = await whatsappCloud.updateAutomationSettings(req.user.householdId, req.user.id, req.body || {});
+        res.status(200).json({ settings });
+    } catch (err) {
+        next(err);
+    }
+}
+
+async function retryAutomationDeliveries(req, res, next) {
+    try {
+        const outcomes = await whatsappCloud.retryFailedWhatsApp();
+        res.status(200).json({ retried: outcomes.length, outcomes });
+    } catch (err) {
+        next(err);
+    }
+}
+
 module.exports = {
+    getMyConsent,
+    updateMyConsent,
+    getAutomationDashboard,
+    updateAutomationSettings,
+    retryAutomationDeliveries,
     getDashboard,
     getMembers,
     updateMemberPhone,

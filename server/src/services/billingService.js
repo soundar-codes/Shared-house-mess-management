@@ -1,4 +1,5 @@
 const db = require('../utils/db');
+const notificationService = require('./notificationService');
 const { 
     getMonthBoundaries, 
     getKolkataDateParts, 
@@ -821,6 +822,24 @@ async function recordPayment(householdId, billId, { amountPaise, idempotencyKey,
         );
 
         await client.query('COMMIT');
+
+        try {
+            if (newPayment.status === 'VALID' && bill.user_id) {
+                const rupees = (parsedAmount / 100).toFixed(2);
+                await notificationService.sendPersonalNotification({
+                    userId: bill.user_id,
+                    householdId,
+                    title: 'Payment Recorded',
+                    message: `Your mess payment of ₹${rupees} has been recorded successfully.`,
+                    category: 'PAYMENT',
+                    linkUrl: '/billing',
+                    deduplicationKey: `bill_payment:${newPayment.id}:${bill.user_id}`,
+                    senderId: actingUser.id
+                });
+            }
+        } catch (notifErr) {
+            console.error('Auto payment notification skipped:', notifErr.message);
+        }
 
         let whatsappNotification = null;
         try {

@@ -3,9 +3,18 @@ const router = express.Router();
 const whatsappController = require('../controllers/whatsappController');
 const { requireAuth, requireRole } = require('../middleware/auth');
 
-// All WhatsApp Notification Center routes require authenticated ADMIN role
 router.use(requireAuth);
+
+// Member self-service WhatsApp consent & opt-out
+router.get('/my-consent', whatsappController.getMyConsent);
+router.put('/my-consent', whatsappController.updateMyConsent);
+
+// All admin WhatsApp Automation & Notification Center routes require ADMIN role
 router.use(requireRole('ADMIN'));
+
+router.get('/automation', whatsappController.getAutomationDashboard);
+router.put('/automation', whatsappController.updateAutomationSettings);
+router.post('/automation/retry', whatsappController.retryAutomationDeliveries);
 
 router.get('/dashboard', whatsappController.getDashboard);
 

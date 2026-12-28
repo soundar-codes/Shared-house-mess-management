@@ -1,6 +1,7 @@
 const db = require('../utils/db');
 const notificationService = require('./notificationService');
 const webPushService = require('./webPush');
+const whatsappCloud = require('./whatsappCloud');
 
 function getISTDateParts(now = new Date()) {
     const formatter = new Intl.DateTimeFormat('en-CA', {
@@ -215,8 +216,9 @@ async function executeScheduledReminders({ slot = null, now = new Date() } = {})
     const ist = getISTDateParts(now);
     const activeSlot = slot || detectSlotFromIST(ist);
 
-    // Always retry any failed push deliveries
+    // Always retry any failed push & WhatsApp deliveries
     const pushRetries = await webPushService.retryFailedPushes();
+    const waRetries = await whatsappCloud.retryFailedWhatsApp();
 
     if (!activeSlot) {
         return {
@@ -247,7 +249,8 @@ async function executeScheduledReminders({ slot = null, now = new Date() } = {})
         slot: activeSlot,
         dateIST: ist.dateStr,
         results,
-        pushRetries: pushRetries.length
+        pushRetries: pushRetries.length,
+        whatsappRetries: waRetries.length
     };
 }
 

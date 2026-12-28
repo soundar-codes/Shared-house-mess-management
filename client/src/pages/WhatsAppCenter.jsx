@@ -4,6 +4,7 @@ import Card from '../components/Card';
 import Button from '../components/Button';
 import Badge from '../components/Badge';
 import WhatsAppNotificationModal from '../components/WhatsAppNotificationModal';
+import AutomationCenterPanel from '../components/AutomationCenterPanel';
 import { useAuth } from '../contexts/AuthContext';
 import { apiFetch } from '../services/apiClient';
 import {
@@ -564,8 +565,10 @@ export default function WhatsAppCenter() {
     <div className="wa-center">
       <PageHeader
         title="💬 WhatsApp Notification Center"
-        description="Prepare, customize, and launch free WhatsApp Click-to-Chat notifications for payments, mess updates, leaves, and announcements."
+        description="Automatic multi-channel household notifications (In-App, Browser Web Push, Official WhatsApp Cloud API) plus optional manual Click-to-Chat tools."
       />
+
+      <AutomationCenterPanel />
 
       <div className="wa-disclaimer">
         ℹ️ <strong>Free Click-to-Chat Mode:</strong> Individual links use <code>https://wa.me/91XXXXXXXXXX?text=...</code> and group messages are copied for manual paste. Admins always review and send manually in WhatsApp—no paid APIs or automated sending are used.
