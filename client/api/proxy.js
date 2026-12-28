@@ -4,7 +4,19 @@
 // Never exposes API_PROXY_TARGET or VERCEL_PROTECTION_BYPASS to the browser.
 
 export default async function handler(req, res) {
-  const targetBase = (process.env.API_PROXY_TARGET || 'https://shared-house-mess-management-f5qs.vercel.app').replace(/\/+$/, '');
+  const configuredTarget = (process.env.API_PROXY_TARGET || '').trim().replace(/\/+$/, '');
+  const isVercelProd = process.env.VERCEL_ENV === 'production';
+
+  if (!configuredTarget && !isVercelProd) {
+    return res.status(503).json({
+      error: {
+        message: 'API_PROXY_TARGET is not configured for this Preview environment. Refusing to fall back to production.',
+        status: 503
+      }
+    });
+  }
+
+  const targetBase = configuredTarget || 'https://shared-house-mess-management-f5qs.vercel.app';
   const bypassSecret = (process.env.VERCEL_PROTECTION_BYPASS || '').trim();
 
   const rawUrl = req.url || '/';
@@ -77,10 +89,10 @@ export default async function handler(req, res) {
     const buffer = Buffer.from(await upstream.arrayBuffer());
     res.status(upstream.status).send(buffer);
   } catch (err) {
-    res.status(502).json({
+    res.status(503).json({
       error: {
-        message: 'Upstream API proxy error',
-        status: 502
+        message: 'Preview backend unavailable or unreachable.',
+        status: 503
       }
     });
   }
