@@ -331,5 +331,9 @@ describe('Household Hub Integration & Acceptance Suite (Real PostgreSQL)', () =>
         const r2 = await remindersService.executeScheduledReminders({ slot: 'evening_payments' });
         const hh1Result = r2.results.find(r => r.householdId === hh1Id);
         expect(hh1Result.sent).toBe(0);
+
+        const rFood = await remindersService.executeScheduledReminders({ slot: 'night_food' });
+        expect(rFood.executed).toBe(true);
+        expect(rFood.slot).toBe('night_food');
     });
 });

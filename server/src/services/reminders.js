@@ -174,7 +174,7 @@ async function runTomorrowFoodReminder(householdId, tomorrowStr) {
     // Check if mess is unavailable tomorrow
     const unavailRes = await db.query(
         `SELECT id FROM mess_unavailability_declarations
-         WHERE household_id = $1 AND unavailable_date = $2::date AND status = 'ACTIVE'`,
+         WHERE household_id = $1 AND declaration_date = $2::date AND status = 'ACTIVE'`,
         [householdId, tomorrowStr]
     );
     if (unavailRes.rowCount > 0) {
