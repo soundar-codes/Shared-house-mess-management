@@ -111,6 +111,39 @@ describe('Custom Automatic Billing & SMS Integration', () => {
     expect(htmlReceipt.text).toContain(inv.invoice_number);
   });
 
+  test('Custom 10-day billing prevents monthly billing from charging those same dates again', async () => {
+    // Use an isolated past month 2025-05 so it never collides with 2026-10 fixtures
+    const startDate = '2025-05-01';
+    const endDate = '2025-05-10'; // 10 days
+
+    const createRes = await request(app)
+      .post('/api/v1/billing/custom-invoices')
+      .set('Cookie', adminCookie)
+      .send({ userId: 'user_soundar', startDate, endDate, presetType: 'DAYS_10', finalize: true });
+
+    expect(createRes.status).toBe(201);
+    const inv10 = createRes.body.invoices[0];
+    expect(inv10.preset_type).toBe('DAYS_10');
+    expect(inv10.actual_amount_paise).toBeGreaterThan(0);
+
+    // Run monthly/interval breakdown with excludeCustomInvoicedDays: true for 2025-05-01..2025-06-01
+    const billingService = require('../src/services/billingService');
+    const breakdown = await billingService.calculateIntervalBreakdown(
+      1,
+      'user_soundar',
+      '2025-05-01',
+      '2025-06-01',
+      db,
+      { excludeCustomInvoicedDays: true }
+    );
+
+    expect(breakdown.customInvoicedDays).toBe(10);
+    expect(breakdown.chargeableDays).toBe(21); // 31 - 10 = 21 remaining days
+    const excludedDays = breakdown.dailyBreakdown.filter(d => d.status === 'ALREADY_INVOICED_CUSTOM');
+    expect(excludedDays).toHaveLength(10);
+    expect(excludedDays.every(d => d.chargedPaise === 0)).toBe(true);
+  });
+
   test('SMS draft URI encodes Tamil, English, emojis, amounts, and multiline text', () => {
     const msg = 'வணக்கம் Soundar!\nMess Bill: ₹1,250.00 💰\nPlease pay by Friday.';
     const uri = smsService.buildSmsDraftUri('9876543210', msg);

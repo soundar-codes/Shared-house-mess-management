@@ -61,6 +61,8 @@ describe('Notifications API Integration (Real PostgreSQL)', () => {
     });
 
     afterAll(async () => {
+        await db.query('DELETE FROM households WHERE id = $1', [householdId]);
+        await db.query('DELETE FROM users WHERE id = ANY($1::text[])', [[user1Id, user2Id]]);
         await db.pool.end();
     });
 

@@ -11,6 +11,7 @@ import {
   copyTextToClipboard,
   getTypeLabel,
   buildClientClickToChatUrl,
+  buildWhatsAppShareUrl,
   buildSmsDraftUrl
 } from '../utils/whatsappClientUtils';
 import './WhatsAppNotificationModal.css';
@@ -252,12 +253,14 @@ export default function WhatsAppNotificationModal({
   };
 
   const handleOpenGroup = async (groupAction) => {
-    if (!groupAction?.groupLink) {
-      setError('Common WhatsApp group link is not configured yet. Configure it in WhatsApp Center → Phone Numbers & Group.');
-      return;
-    }
     setError(null);
-    window.open(groupAction.groupLink, '_blank', 'noopener,noreferrer');
+    const shareUrl = buildWhatsAppShareUrl(messageContent);
+    try {
+      await copyTextToClipboard(messageContent);
+    } catch {
+      // Clipboard optional; shareUrl already carries full prefilled message
+    }
+    window.open(shareUrl, '_blank', 'noopener,noreferrer');
     try {
       let targetNotif = current;
       if (hasUnsavedChanges) {
@@ -271,7 +274,7 @@ export default function WhatsAppNotificationModal({
       if (res.ok) {
         const data = await res.json();
         replaceCurrentInQueue(data.notification);
-        setFeedback('Opened WhatsApp group link. Paste your copied message and send manually.');
+        setFeedback('Opened WhatsApp share with prefilled message. Select your household group in WhatsApp to send.');
       }
     } catch (err) {
       setError(err.message);
@@ -505,11 +508,38 @@ export default function WhatsAppNotificationModal({
                   <Button
                     type="button"
                     variant="primary"
-                    disabled={isCancelled || !liveGroupAction.configured || !messageContent.trim()}
+                    disabled={isCancelled || !messageContent.trim()}
                     onClick={() => handleOpenGroup(liveGroupAction)}
                   >
-                    Open WhatsApp Group
+                    Share Message in WhatsApp
                   </Button>
+                </div>
+              </div>
+            )}
+
+            {recipientMode === 'GROUP' && members.filter(m => m.isActive && m.whatsappPhone).length > 0 && (
+              <div style={{ marginTop: '0.65rem', paddingTop: '0.65rem', borderTop: '1px dashed var(--color-border)' }}>
+                <div style={{ fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.4rem' }}>
+                  📱 Separate SMS Drafts (Eligible Household Members)
+                </div>
+                <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                  {members
+                    .filter(m => m.isActive && m.whatsappPhone)
+                    .map(m => {
+                      const personalized = messageContent.includes('{member_name}')
+                        ? messageContent.replace(/\{member_name\}/g, m.name)
+                        : messageContent;
+                      return (
+                        <a
+                          key={`sms-${m.userId}`}
+                          href={buildSmsDraftUrl(m.whatsappPhone, personalized)}
+                          className="btn btn-secondary btn-sm"
+                          style={{ display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}
+                        >
+                          📱 SMS: {m.name}
+                        </a>
+                      );
+                    })}
                 </div>
               </div>
             )}

@@ -104,6 +104,10 @@ export function buildClientClickToChatUrl(phone, message) {
   return `https://wa.me/${normalizedDigits}?text=${encodeURIComponent(message || '')}`;
 }
 
+export function buildWhatsAppShareUrl(message) {
+  return `https://wa.me/?text=${encodeURIComponent(message || '')}`;
+}
+
 export function buildSmsDraftUrl(phone, message) {
   const digits = String(phone || '').replace(/\D/g, '');
   if (!digits) return null;

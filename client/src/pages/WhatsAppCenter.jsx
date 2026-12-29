@@ -17,6 +17,7 @@ import {
   formatKolkataTimestamp,
   copyTextToClipboard,
   getTypeLabel,
+  buildWhatsAppShareUrl,
   buildSmsDraftUrl
 } from '../utils/whatsappClientUtils';
 import './WhatsAppCenter.css';
@@ -341,12 +342,14 @@ export default function WhatsAppCenter() {
     }
   };
 
-  const handleOpenGroupLink = async (notif, groupAction) => {
-    if (!groupAction?.groupLink) {
-      setError('Common WhatsApp group link is not configured. Configure it in the Phone Numbers & Group tab.');
-      return;
+  const handleOpenGroupLink = async (notif, _groupAction) => {
+    const shareUrl = buildWhatsAppShareUrl(notif.messageContent);
+    try {
+      await copyTextToClipboard(notif.messageContent);
+    } catch {
+      // Clipboard optional; shareUrl carries full prefilled message
     }
-    window.open(groupAction.groupLink, '_blank', 'noopener,noreferrer');
+    window.open(shareUrl, '_blank', 'noopener,noreferrer');
     try {
       const res = await apiFetch(`/api/v1/whatsapp/notifications/${notif.id}/open`, {
         method: 'POST',
@@ -356,7 +359,7 @@ export default function WhatsAppCenter() {
       if (res.ok) {
         const data = await res.json();
         setActivePreparedNotification(data.notification);
-        setSuccess('Opened WhatsApp group. Paste your copied message and press Send manually.');
+        setSuccess('Opened WhatsApp share with prefilled message. Select your household group in WhatsApp to send.');
         await loadDashboard();
       }
     } catch (err) {
@@ -795,11 +798,38 @@ export default function WhatsAppCenter() {
                             <Button
                               type="button"
                               variant="primary"
-                              disabled={!activePreparedNotification.actions.groupAction.configured}
+                              disabled={!activePreparedNotification.messageContent?.trim()}
                               onClick={() => handleOpenGroupLink(activePreparedNotification, activePreparedNotification.actions.groupAction)}
                             >
-                              Open Group
+                              Share Message in WhatsApp
                             </Button>
+                          </div>
+                        </div>
+                      )}
+
+                      {activePreparedNotification.actions?.groupAction?.enabled && members.filter(m => m.isActive && m.whatsappPhone).length > 0 && (
+                        <div style={{ marginTop: '0.5rem', paddingTop: '0.5rem', borderTop: '1px dashed var(--color-border)' }}>
+                          <div style={{ fontSize: '0.8rem', fontWeight: 600, marginBottom: '0.35rem' }}>
+                            📱 Separate SMS Drafts (Eligible Household Members)
+                          </div>
+                          <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                            {members
+                              .filter(m => m.isActive && m.whatsappPhone)
+                              .map(m => {
+                                const msg = activePreparedNotification.messageContent?.includes('{member_name}')
+                                  ? activePreparedNotification.messageContent.replace(/\{member_name\}/g, m.name)
+                                  : activePreparedNotification.messageContent;
+                                return (
+                                  <a
+                                    key={`center-sms-${m.userId}`}
+                                    href={buildSmsDraftUrl(m.whatsappPhone, msg)}
+                                    className="btn btn-secondary btn-sm"
+                                    style={{ display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}
+                                  >
+                                    📱 SMS: {m.name}
+                                  </a>
+                                );
+                              })}
                           </div>
                         </div>
                       )}

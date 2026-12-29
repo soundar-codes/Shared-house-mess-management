@@ -6,6 +6,7 @@ import Button from '../components/Button';
 import Badge from '../components/Badge';
 import WhatsAppNotificationModal from '../components/WhatsAppNotificationModal';
 import { AFFECTED_MEAL_OPTIONS } from '../utils/whatsappClientUtils';
+import { getKolkataDateString, getNextDayString, shiftKolkataDate, getMonthStartKolkata } from '../utils/foodRules';
 import { useAuth } from '../contexts/AuthContext';
 import { apiFetch } from '../services/apiClient';
 import './Admin.css';
@@ -37,21 +38,25 @@ export default function Admin() {
   const [vesselSchedule, setVesselSchedule] = useState([]);
   const [choreAssignments, setChoreAssignments] = useState([]);
 
-  // Attendance state
-  const [attendanceRange, setAttendanceRange] = useState({
-    startDate: '2026-10-12',
-    endDate: '2026-10-25'
-  });
+  // Attendance state (IST recent 14 days by default)
+  const initialTodayIst = getKolkataDateString(new Date());
+  const initialTomorrowIst = getNextDayString(initialTodayIst);
+
+  const [attendanceRange, setAttendanceRange] = useState(() => ({
+    startDate: shiftKolkataDate(initialTodayIst, -13),
+    endDate: initialTodayIst
+  }));
+  const [activeQuickFilter, setActiveQuickFilter] = useState('14d');
   const [attendanceData, setAttendanceData] = useState({ members: [], records: [], leaves: [], messUnavailability: [] });
 
-  // Leave Form state
-  const [leaveForm, setLeaveForm] = useState({
+  // Leave Form state (IST defaults)
+  const [leaveForm, setLeaveForm] = useState(() => ({
     userId: 'ALL',
-    startDate: '2026-10-15',
-    endDate: '2026-10-21',
+    startDate: initialTodayIst,
+    endDate: initialTomorrowIst,
     reason: 'Household Long Leave',
     affectedMeals: 'all'
-  });
+  }));
   const [leavesList, setLeavesList] = useState([]);
   const [editingLeave, setEditingLeave] = useState(null);
   const [whatsappModalNotifications, setWhatsappModalNotifications] = useState([]);
@@ -177,6 +182,30 @@ export default function Admin() {
       setIsLoading(false);
     }
   }, [fetchOverview, fetchMembers, fetchAttendance, fetchBills, fetchChoresAndVessels, fetchAuditLogs]);
+
+  const applyQuickDateFilter = (preset) => {
+    const todayIst = getKolkataDateString(new Date());
+    setActiveQuickFilter(preset);
+    if (preset === '7d') {
+      setAttendanceRange({ startDate: shiftKolkataDate(todayIst, -6), endDate: todayIst });
+    } else if (preset === '14d') {
+      setAttendanceRange({ startDate: shiftKolkataDate(todayIst, -13), endDate: todayIst });
+    } else if (preset === '30d') {
+      setAttendanceRange({ startDate: shiftKolkataDate(todayIst, -29), endDate: todayIst });
+    } else if (preset === 'month') {
+      setAttendanceRange({ startDate: getMonthStartKolkata(todayIst), endDate: todayIst });
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab !== 'attendance') return;
+    const intervalId = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        fetchAttendance();
+      }
+    }, 60000);
+    return () => clearInterval(intervalId);
+  }, [activeTab, fetchAttendance]);
 
   useEffect(() => {
     if (user?.role === 'ADMIN') {
@@ -659,28 +688,56 @@ export default function Admin() {
           {/* TAB 3: FOOD ATTENDANCE */}
           {activeTab === 'attendance' && (
             <Card title="🍽️ Date-Based Food Attendance Matrix">
-              <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap' }}>
-                <div>
-                  <label style={{ fontSize: '0.8rem', marginRight: '0.5rem' }}>From:</label>
-                  <input
-                    type="date"
-                    className="form-input"
-                    style={{ width: 'auto', display: 'inline-block' }}
-                    value={attendanceRange.startDate}
-                    onChange={(e) => setAttendanceRange(prev => ({ ...prev, startDate: e.target.value }))}
-                  />
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.75rem' }}>
+                <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                  {[
+                    { id: '7d', label: 'Last 7 Days' },
+                    { id: '14d', label: 'Last 14 Days' },
+                    { id: '30d', label: 'Last 30 Days' },
+                    { id: 'month', label: 'This Month (IST)' }
+                  ].map(q => (
+                    <Button
+                      key={q.id}
+                      type="button"
+                      variant={activeQuickFilter === q.id ? 'primary' : 'secondary'}
+                      size="sm"
+                      onClick={() => applyQuickDateFilter(q.id)}
+                    >
+                      {q.label}
+                    </Button>
+                  ))}
                 </div>
-                <div>
-                  <label style={{ fontSize: '0.8rem', marginRight: '0.5rem' }}>To:</label>
-                  <input
-                    type="date"
-                    className="form-input"
-                    style={{ width: 'auto', display: 'inline-block' }}
-                    value={attendanceRange.endDate}
-                    onChange={(e) => setAttendanceRange(prev => ({ ...prev, endDate: e.target.value }))}
-                  />
+                <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                  <div>
+                    <label style={{ fontSize: '0.8rem', marginRight: '0.4rem' }}>From (IST):</label>
+                    <input
+                      type="date"
+                      className="form-input"
+                      aria-label="Admin Attendance Start Date"
+                      style={{ width: 'auto', display: 'inline-block' }}
+                      value={attendanceRange.startDate}
+                      onChange={(e) => {
+                        setActiveQuickFilter('custom');
+                        setAttendanceRange(prev => ({ ...prev, startDate: e.target.value }));
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '0.8rem', marginRight: '0.4rem' }}>To (IST):</label>
+                    <input
+                      type="date"
+                      className="form-input"
+                      aria-label="Admin Attendance End Date"
+                      style={{ width: 'auto', display: 'inline-block' }}
+                      value={attendanceRange.endDate}
+                      onChange={(e) => {
+                        setActiveQuickFilter('custom');
+                        setAttendanceRange(prev => ({ ...prev, endDate: e.target.value }));
+                      }}
+                    />
+                  </div>
+                  <Button variant="secondary" size="sm" onClick={fetchAttendance}>Refresh Range</Button>
                 </div>
-                <Button variant="secondary" size="sm" onClick={fetchAttendance}>Refresh Range</Button>
               </div>
 
               <div className="table-responsive">
@@ -702,6 +759,8 @@ export default function Admin() {
                         dates.push(cur.toISOString().split('T')[0]);
                         cur.setUTCDate(cur.getUTCDate() + 1);
                       }
+                      // Newest-first ordering
+                      dates.reverse();
                       return dates.map(dStr => (
                         <tr key={dStr}>
                           <td><strong>{dStr}</strong></td>

@@ -247,13 +247,39 @@ async function updateMemberMessStartDate(householdId, targetUserId, messStartDat
  * Calculates and returns daily breakdown and total paise for a specific date interval [startDate, endDate)
  * (start-inclusive, end-exclusive).
  */
-async function calculateIntervalBreakdown(householdId, userId, startDate, endDate, client = db) {
+async function calculateIntervalBreakdown(householdId, userId, startDate, endDate, client = db, options = {}) {
     const dates = getDatesInInterval(startDate, endDate);
     if (dates.length === 0) {
-        return { totalPaise: 0, chargeableDays: 0, cancelledDays: 0, messUnavailableDays: 0, dailyBreakdown: [] };
+        return { totalPaise: 0, chargeableDays: 0, cancelledDays: 0, messUnavailableDays: 0, customInvoicedDays: 0, dailyBreakdown: [] };
     }
 
     const configs = await getHouseholdFoodConfigs(householdId, client);
+
+    // Optionally exclude dates already covered by an active (DRAFT or FINALIZED) custom invoice
+    const customInvoicedMap = new Map();
+    if (options.excludeCustomInvoicedDays) {
+        const ciRes = await client.query(
+            `SELECT invoice_number,
+                    TO_CHAR(start_date, 'YYYY-MM-DD') AS start_date,
+                    TO_CHAR(end_date, 'YYYY-MM-DD') AS end_date
+             FROM custom_invoices
+             WHERE household_id = $1 AND user_id = $2
+               AND status IN ('DRAFT', 'FINALIZED')
+               AND start_date <= $4::date AND end_date >= $3::date`,
+            [householdId, userId, startDate, dates[dates.length - 1]]
+        );
+        for (const row of ciRes.rows) {
+            const cur = new Date(`${row.start_date}T00:00:00.000Z`);
+            const end = new Date(`${row.end_date}T00:00:00.000Z`);
+            while (cur <= end) {
+                const dStr = cur.toISOString().split('T')[0];
+                if (!customInvoicedMap.has(dStr)) {
+                    customInvoicedMap.set(dStr, row.invoice_number);
+                }
+                cur.setUTCDate(cur.getUTCDate() + 1);
+            }
+        }
+    }
 
     // Fetch mess unavailabilities covering the interval
     const unavailRes = await client.query(
@@ -282,13 +308,24 @@ async function calculateIntervalBreakdown(householdId, userId, startDate, endDat
     let cancelledDays = 0;
     let leaveDays = 0;
     let messUnavailableDays = 0;
+    let customInvoicedDays = 0;
     const dailyBreakdown = [];
 
     for (const dayStr of dates) {
         const record = foodRecordMap.get(dayStr);
         const isMessUnavail = unavailMap.has(dayStr);
 
-        if (isMessUnavail) {
+        if (customInvoicedMap.has(dayStr)) {
+            customInvoicedDays++;
+            dailyBreakdown.push({
+                date: dayStr,
+                status: 'ALREADY_INVOICED_CUSTOM',
+                invoiceNumber: customInvoicedMap.get(dayStr),
+                ratePaise: 0,
+                chargedPaise: 0,
+                source: 'custom_invoice'
+            });
+        } else if (isMessUnavail) {
             messUnavailableDays++;
             dailyBreakdown.push({
                 date: dayStr,
@@ -349,6 +386,7 @@ async function calculateIntervalBreakdown(householdId, userId, startDate, endDat
         cancelledDays,
         leaveDays,
         messUnavailableDays,
+        customInvoicedDays,
         dailyBreakdown
     };
 }
@@ -437,13 +475,14 @@ async function generateMonthlyBills(householdId, billingMonth, actingUser, optio
                 }
             }
 
-            // Calculate daily breakdown for [periodStart, periodEnd)
+            // Calculate daily breakdown for [periodStart, periodEnd), excluding dates already billed by custom invoices
             const breakdownData = await calculateIntervalBreakdown(
                 householdId,
                 member.id,
                 periodStart,
                 periodEnd,
-                client
+                client,
+                { excludeCustomInvoicedDays: true }
             );
 
             const snapshot = {
@@ -1342,13 +1381,14 @@ async function runAutomaticBillingCheck(options = {}) {
                             }
                         }
 
-                        // Calculate daily breakdown
+                        // Calculate daily breakdown, excluding dates already billed by custom invoices
                         const breakdownData = await calculateIntervalBreakdown(
                             householdId,
                             member.id,
                             periodStart,
                             periodEnd,
-                            memberClient
+                            memberClient,
+                            { excludeCustomInvoicedDays: true }
                         );
 
                         const snapshot = {

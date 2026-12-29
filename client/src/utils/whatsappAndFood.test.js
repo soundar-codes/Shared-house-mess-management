@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildClientClickToChatUrl, buildSmsDraftUrl } from './whatsappClientUtils';
+import { buildClientClickToChatUrl, buildWhatsAppShareUrl, buildSmsDraftUrl } from './whatsappClientUtils';
 import { shiftKolkataDate, getMonthStartKolkata } from './foodRules';
 
 describe('WhatsApp & SMS Multilingual URL Encoding + IST Date Helpers', () => {
@@ -10,6 +10,14 @@ describe('WhatsApp & SMS Multilingual URL Encoding + IST Date Helpers', () => {
     expect(url).not.toContain('chat.whatsapp.com');
     const decoded = decodeURIComponent(url.split('?text=')[1]);
     expect(decoded).toBe(msg);
+  });
+
+  it('encodes group share message directly into wa.me/?text= instead of opening group invite URL', () => {
+    const msg = 'வணக்கம் அனைவருக்கும்!\nToday Menu: Idli & Sambar 🍛';
+    const url = buildWhatsAppShareUrl(msg);
+    expect(url).toMatch(/^https:\/\/wa\.me\/\?text=/);
+    expect(url).not.toContain('chat.whatsapp.com');
+    expect(decodeURIComponent(url.split('?text=')[1])).toBe(msg);
   });
 
   it('encodes Tamil, English, emojis, amounts, and newlines cleanly into sms: URI', () => {
