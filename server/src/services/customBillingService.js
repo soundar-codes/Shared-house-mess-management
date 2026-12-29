@@ -212,6 +212,12 @@ async function createCustomInvoices(householdId, { userId = 'ALL', startDate, en
     const created = [];
 
     for (const member of members) {
+      // Serialize concurrent invoice creation per (household, member) to prevent partial-overlap races
+      await client.query(
+        `SELECT pg_advisory_xact_lock(hashtext('custom_invoice:' || $1::text || ':' || $2::text))`,
+        [householdId, member.id]
+      );
+
       const overlap = await checkOverlapForMember(client, householdId, member.id, startDate, endDate);
       if (overlap.hasOverlap) {
         const err = new Error(`${member.name}: ${overlap.overlapReason}`);

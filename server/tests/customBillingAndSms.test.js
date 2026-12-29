@@ -171,4 +171,59 @@ describe('Custom Automatic Billing & SMS Integration', () => {
     });
     expect(dup.duplicateSuppressed).toBe(true);
   });
+
+  test('Simultaneous overlapping custom invoice creation is serialized so only one succeeds (201) and the other fails (409)', async () => {
+    const [r1, r2] = await Promise.all([
+      request(app)
+        .post('/api/v1/billing/custom-invoices')
+        .set('Cookie', adminCookie)
+        .send({ userId: 'user_soundar', startDate: '2025-06-01', endDate: '2025-06-10', presetType: 'DAYS_10', finalize: true }),
+      request(app)
+        .post('/api/v1/billing/custom-invoices')
+        .set('Cookie', adminCookie)
+        .send({ userId: 'user_soundar', startDate: '2025-06-05', endDate: '2025-06-15', presetType: 'CUSTOM', finalize: true })
+    ]);
+    const statuses = [r1.status, r2.status].sort((a, b) => a - b);
+    expect(statuses).toEqual([201, 409]);
+  });
+
+  test('Finalized monthly bill blocks creating an overlapping custom invoice (409) and receipt/list privacy is enforced', async () => {
+    // Insert a finalized monthly bill for 2025-07 for user_soundar
+    const billRes = await db.query(
+      `INSERT INTO bills (household_id, user_id, billing_month, period_start, period_end, total_amount_paise, status)
+       VALUES (1, 'user_soundar', '2025-07', '2025-07-01', '2025-08-01', 130000, 'FINALIZED')
+       RETURNING id`
+    );
+    const billId = billRes.rows[0].id;
+    try {
+      const blockedCustom = await request(app)
+        .post('/api/v1/billing/custom-invoices')
+        .set('Cookie', adminCookie)
+        .send({ userId: 'user_soundar', startDate: '2025-07-05', endDate: '2025-07-14', presetType: 'DAYS_10', finalize: false });
+      expect(blockedCustom.status).toBe(409);
+
+      // Member list isolation: member only sees their own invoices
+      const memberList = await request(app)
+        .get('/api/v1/billing/custom-invoices')
+        .set('Cookie', memberCookie);
+      expect(memberList.status).toBe(200);
+      expect(memberList.body.invoices.every(i => i.user_id === 'user_sanjay')).toBe(true);
+
+      // Unauthenticated receipt access returns 401
+      const unauthReceipt = await request(app).get('/api/v1/billing/custom-invoices/1/receipt');
+      expect(unauthReceipt.status).toBe(401);
+    } finally {
+      await db.query('DELETE FROM bills WHERE id = $1', [billId]);
+    }
+  });
+
+  test('Concurrent SMS enqueueing with the same deduplicationKey suppresses duplicates', async () => {
+    const key = `test_sms_concurrent_${Date.now()}`;
+    const [s1, s2] = await Promise.all([
+      smsService.enqueueAndDeliverSms({ householdId: 1, userId: 'user_soundar', messageBody: 'Concurrent SMS', deduplicationKey: key }),
+      smsService.enqueueAndDeliverSms({ householdId: 1, userId: 'user_soundar', messageBody: 'Concurrent SMS', deduplicationKey: key })
+    ]);
+    const suppressedCount = [s1, s2].filter(x => x.duplicateSuppressed).length;
+    expect(suppressedCount).toBe(1);
+  });
 });
