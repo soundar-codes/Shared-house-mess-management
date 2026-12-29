@@ -19,10 +19,18 @@ export function getKolkataTimeString(nowDate = new Date()) {
 }
 
 export function getNextDayString(dateStr) {
-  const [y, m, d] = dateStr.split('-');
-  const date = new Date(Date.UTC(y, parseInt(m)-1, d));
-  date.setUTCDate(date.getUTCDate() + 1);
+  return shiftKolkataDate(dateStr, 1);
+}
+
+export function shiftKolkataDate(dateStr, deltaDays) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d));
+  date.setUTCDate(date.getUTCDate() + deltaDays);
   return date.toISOString().split('T')[0];
+}
+
+export function getMonthStartKolkata(dateStr) {
+  return `${dateStr.slice(0, 7)}-01`;
 }
 
 export function canChangeFood(targetDateStr, nowDate = new Date()) {

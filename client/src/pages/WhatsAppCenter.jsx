@@ -16,7 +16,10 @@ import {
   extractUnresolvedPlaceholders,
   formatKolkataTimestamp,
   copyTextToClipboard,
-  getTypeLabel
+  getTypeLabel,
+  buildWhatsAppShareUrl,
+  buildSmsDraftUrl,
+  deduplicateSmsMembers
 } from '../utils/whatsappClientUtils';
 import './WhatsAppCenter.css';
 
@@ -340,12 +343,9 @@ export default function WhatsAppCenter() {
     }
   };
 
-  const handleOpenGroupLink = async (notif, groupAction) => {
-    if (!groupAction?.groupLink) {
-      setError('Common WhatsApp group link is not configured. Configure it in the Phone Numbers & Group tab.');
-      return;
-    }
-    window.open(groupAction.groupLink, '_blank', 'noopener,noreferrer');
+  const handleOpenGroupLink = async (notif, _groupAction) => {
+    const shareUrl = buildWhatsAppShareUrl(notif.messageContent);
+    window.open(shareUrl, '_blank', 'noopener,noreferrer');
     try {
       const res = await apiFetch(`/api/v1/whatsapp/notifications/${notif.id}/open`, {
         method: 'POST',
@@ -355,7 +355,7 @@ export default function WhatsAppCenter() {
       if (res.ok) {
         const data = await res.json();
         setActivePreparedNotification(data.notification);
-        setSuccess('Opened WhatsApp group. Paste your copied message and press Send manually.');
+        setSuccess('Opened WhatsApp share with prefilled message. Select your household group in WhatsApp to send.');
         await loadDashboard();
       }
     } catch (err) {
@@ -794,11 +794,38 @@ export default function WhatsAppCenter() {
                             <Button
                               type="button"
                               variant="primary"
-                              disabled={!activePreparedNotification.actions.groupAction.configured}
+                              disabled={!activePreparedNotification.messageContent?.trim()}
                               onClick={() => handleOpenGroupLink(activePreparedNotification, activePreparedNotification.actions.groupAction)}
                             >
-                              Open Group
+                              Share Message in WhatsApp
                             </Button>
+                          </div>
+                        </div>
+                      )}
+
+                      {activePreparedNotification.status !== 'CANCELLED' &&
+                        activePreparedNotification.actions?.groupAction?.enabled &&
+                        deduplicateSmsMembers(members).length > 0 && (
+                        <div style={{ marginTop: '0.5rem', paddingTop: '0.5rem', borderTop: '1px dashed var(--color-border)' }}>
+                          <div style={{ fontSize: '0.8rem', fontWeight: 600, marginBottom: '0.35rem' }}>
+                            📱 Separate SMS Drafts (Eligible Household Members)
+                          </div>
+                          <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                            {deduplicateSmsMembers(members).map(m => {
+                                const msg = activePreparedNotification.messageContent?.includes('{member_name}')
+                                  ? activePreparedNotification.messageContent.replace(/\{member_name\}/g, m.name)
+                                  : activePreparedNotification.messageContent;
+                                return (
+                                  <a
+                                    key={`center-sms-${m.userId}`}
+                                    href={buildSmsDraftUrl(m.whatsappPhone, msg)}
+                                    className="btn btn-secondary btn-sm"
+                                    style={{ display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}
+                                  >
+                                    📱 SMS: {m.name}
+                                  </a>
+                                );
+                              })}
                           </div>
                         </div>
                       )}
@@ -812,13 +839,26 @@ export default function WhatsAppCenter() {
                             </div>
                           </div>
                           {act.hasPhone ? (
-                            <Button
-                              type="button"
-                              variant="primary"
-                              onClick={() => handleOpenIndividualChat(activePreparedNotification, act)}
-                            >
-                              Open WhatsApp Chat
-                            </Button>
+                            <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                              <Button
+                                type="button"
+                                variant="primary"
+                                onClick={() => handleOpenIndividualChat(activePreparedNotification, act)}
+                              >
+                                Open WhatsApp Chat
+                              </Button>
+                              {activePreparedNotification.status !== 'CANCELLED' &&
+                                !members.find(m => m.userId === act.userId)?.smsOptedOut &&
+                                members.find(m => m.userId === act.userId)?.isActive !== false && (
+                                <a
+                                  href={buildSmsDraftUrl(act.phone, activePreparedNotification.messageContent)}
+                                  className="btn btn-secondary btn-sm"
+                                  style={{ display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}
+                                >
+                                  📱 Open SMS Draft
+                                </a>
+                              )}
+                            </div>
                           ) : (
                             <Button type="button" variant="secondary" onClick={() => setActiveTab('contacts')}>
                               Add Number

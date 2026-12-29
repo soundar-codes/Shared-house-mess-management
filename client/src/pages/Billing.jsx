@@ -4,6 +4,7 @@ import Card from '../components/Card';
 import Button from '../components/Button';
 import Badge from '../components/Badge';
 import WhatsAppNotificationModal from '../components/WhatsAppNotificationModal';
+import CustomBillingSection from '../components/CustomBillingSection';
 import { useAuth } from '../contexts/AuthContext';
 import { apiFetch } from '../services/apiClient';
 import './Billing.css';
@@ -801,6 +802,8 @@ export default function Billing() {
           </div>
         )}
       </Card>
+
+      <CustomBillingSection isAdmin={isAdmin} memberCycles={memberCycles} />
 
       {/* Edit Start Date Modal */}
       {editingMember && (

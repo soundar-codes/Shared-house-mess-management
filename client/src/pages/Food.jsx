@@ -6,7 +6,7 @@ import Badge from '../components/Badge';
 import DailyMenuPanel from '../components/DailyMenuPanel';
 import WhatsAppNotificationModal from '../components/WhatsAppNotificationModal';
 import { AFFECTED_MEAL_OPTIONS } from '../utils/whatsappClientUtils';
-import { getKolkataDateString, getNextDayString, getFoodActionState } from '../utils/foodRules';
+import { getKolkataDateString, getNextDayString, shiftKolkataDate, getMonthStartKolkata, getFoodActionState } from '../utils/foodRules';
 import { useAuth } from '../contexts/AuthContext';
 import { apiFetch } from '../services/apiClient';
 import './Food.css';
@@ -39,11 +39,15 @@ export default function Food() {
   const [revokeSubmitting, setRevokeSubmitting] = useState(false);
   const [revokeError, setRevokeError] = useState(null);
 
-  // Admin Food Attendance & Leave Management state
-  const [attendanceRange, setAttendanceRange] = useState({
-    startDate: '2026-10-12',
-    endDate: '2026-10-25'
-  });
+  const initialTodayIst = getKolkataDateString(now);
+  const initialTomorrowIst = getNextDayString(initialTodayIst);
+
+  // Admin Food Attendance & Leave Management state (IST recent 14 days by default)
+  const [attendanceRange, setAttendanceRange] = useState(() => ({
+    startDate: shiftKolkataDate(initialTodayIst, -13),
+    endDate: initialTodayIst
+  }));
+  const [activeQuickFilter, setActiveQuickFilter] = useState('14d');
   const [attendanceData, setAttendanceData] = useState({
     members: [],
     records: [],
@@ -54,14 +58,14 @@ export default function Food() {
   const [attendanceMessage, setAttendanceMessage] = useState(null);
   const [attendanceError, setAttendanceError] = useState(null);
 
-  // Admin Leave Form State
-  const [leaveForm, setLeaveForm] = useState({
+  // Admin Leave Form State (defaults to IST today -> tomorrow)
+  const [leaveForm, setLeaveForm] = useState(() => ({
     userId: 'ALL',
-    startDate: '2026-10-15',
-    endDate: '2026-10-21',
+    startDate: initialTodayIst,
+    endDate: initialTomorrowIst,
     reason: 'Scheduled household leave',
     affectedMeals: 'all'
-  });
+  }));
   const [leaveSubmitting, setLeaveSubmitting] = useState(false);
   const [confirmingBulkLeave, setConfirmingBulkLeave] = useState(false);
   const [editingLeave, setEditingLeave] = useState(null);
@@ -77,9 +81,9 @@ export default function Food() {
   const tomorrowStr = getNextDayString(todayStr);
   const actionState = getFoodActionState(tomorrowStr, now);
 
-  const fetchAttendanceAndLeaves = useCallback(async () => {
+  const fetchAttendanceAndLeaves = useCallback(async (opts = {}) => {
     if (!isAdmin) return;
-    setAttendanceLoading(true);
+    if (!opts.silent) setAttendanceLoading(true);
     try {
       const res = await apiFetch(`/api/v1/food/attendance?startDate=${attendanceRange.startDate}&endDate=${attendanceRange.endDate}`);
       if (res.ok) {
@@ -89,9 +93,23 @@ export default function Food() {
     } catch (err) {
       console.error('Failed to load attendance:', err);
     } finally {
-      setAttendanceLoading(false);
+      if (!opts.silent) setAttendanceLoading(false);
     }
   }, [isAdmin, attendanceRange]);
+
+  const applyQuickDateFilter = (preset) => {
+    const todayIst = getKolkataDateString(new Date());
+    setActiveQuickFilter(preset);
+    if (preset === '7d') {
+      setAttendanceRange({ startDate: shiftKolkataDate(todayIst, -6), endDate: todayIst });
+    } else if (preset === '14d') {
+      setAttendanceRange({ startDate: shiftKolkataDate(todayIst, -13), endDate: todayIst });
+    } else if (preset === '30d') {
+      setAttendanceRange({ startDate: shiftKolkataDate(todayIst, -29), endDate: todayIst });
+    } else if (preset === 'month') {
+      setAttendanceRange({ startDate: getMonthStartKolkata(todayIst), endDate: todayIst });
+    }
+  };
 
   const fetchData = useCallback(async () => {
     setIsLoading(true);
@@ -139,6 +157,17 @@ export default function Food() {
         }
     }
   }, [currentUser, isAdmin, fetchData, fetchAttendanceAndLeaves]);
+
+  // Automatic background refresh without resetting manually selected dates
+  useEffect(() => {
+    if (!currentUser || !isAdmin) return;
+    const intervalId = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        fetchAttendanceAndLeaves({ silent: true });
+      }
+    }, 60000);
+    return () => clearInterval(intervalId);
+  }, [currentUser, isAdmin, fetchAttendanceAndLeaves]);
 
   const myFoodToday = foodData.find(f => f.date === todayStr) || { status: 'FOOD_REQUIRED' };
   const myFoodTomorrow = foodData.find(f => f.date === tomorrowStr) || { status: 'FOOD_REQUIRED' };
@@ -699,32 +728,60 @@ export default function Food() {
                 </p>
               </div>
 
-              {/* Date Filter */}
-              <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Date Range:</span>
-                <input
-                  type="date"
-                  className="form-input"
-                  style={{ width: 'auto', padding: '0.35rem 0.6rem' }}
-                  value={attendanceRange.startDate}
-                  onChange={(e) => setAttendanceRange(prev => ({ ...prev, startDate: e.target.value }))}
-                />
-                <span>→</span>
-                <input
-                  type="date"
-                  className="form-input"
-                  style={{ width: 'auto', padding: '0.35rem 0.6rem' }}
-                  value={attendanceRange.endDate}
-                  onChange={(e) => setAttendanceRange(prev => ({ ...prev, endDate: e.target.value }))}
-                />
-                <Button 
-                  variant="secondary" 
-                  size="sm" 
-                  onClick={fetchAttendanceAndLeaves}
-                  disabled={attendanceLoading}
-                >
-                  {attendanceLoading ? 'Loading...' : 'Refresh'}
-                </Button>
+              {/* Date Filter & Quick Presets (IST) */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignItems: 'flex-end' }}>
+                <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                  {[
+                    { id: '7d', label: 'Last 7 Days' },
+                    { id: '14d', label: 'Last 14 Days' },
+                    { id: '30d', label: 'Last 30 Days' },
+                    { id: 'month', label: 'This Month (IST)' }
+                  ].map(q => (
+                    <Button
+                      key={q.id}
+                      type="button"
+                      variant={activeQuickFilter === q.id ? 'primary' : 'secondary'}
+                      size="sm"
+                      onClick={() => applyQuickDateFilter(q.id)}
+                    >
+                      {q.label}
+                    </Button>
+                  ))}
+                </div>
+                <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Date Range (IST):</span>
+                  <input
+                    type="date"
+                    className="form-input"
+                    aria-label="Attendance Start Date"
+                    style={{ width: 'auto', padding: '0.35rem 0.6rem' }}
+                    value={attendanceRange.startDate}
+                    onChange={(e) => {
+                      setActiveQuickFilter('custom');
+                      setAttendanceRange(prev => ({ ...prev, startDate: e.target.value }));
+                    }}
+                  />
+                  <span>→</span>
+                  <input
+                    type="date"
+                    className="form-input"
+                    aria-label="Attendance End Date"
+                    style={{ width: 'auto', padding: '0.35rem 0.6rem' }}
+                    value={attendanceRange.endDate}
+                    onChange={(e) => {
+                      setActiveQuickFilter('custom');
+                      setAttendanceRange(prev => ({ ...prev, endDate: e.target.value }));
+                    }}
+                  />
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => fetchAttendanceAndLeaves()}
+                    disabled={attendanceLoading}
+                  >
+                    {attendanceLoading ? 'Loading...' : 'Refresh'}
+                  </Button>
+                </div>
               </div>
             </div>
 
@@ -831,7 +888,9 @@ export default function Food() {
                   <p style={{ fontSize: '0.85rem', color: 'var(--text-muted, #6b7280)' }}>No leave periods scheduled.</p>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', maxHeight: '240px', overflowY: 'auto' }}>
-                    {attendanceData.leaves.map(l => (
+                    {[...attendanceData.leaves]
+                      .sort((a, b) => String(b.start_date || '').localeCompare(String(a.start_date || '')))
+                      .map(l => (
                       <div 
                         key={l.id} 
                         style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.5rem 0.75rem', backgroundColor: '#fff', border: '1px solid #e5e7eb', borderRadius: '6px' }}
@@ -916,6 +975,8 @@ export default function Food() {
                       dates.push(cur.toISOString().split('T')[0]);
                       cur.setUTCDate(cur.getUTCDate() + 1);
                     }
+                    // Newest-first ordering
+                    dates.reverse();
 
                     if (dates.length === 0) {
                       return (

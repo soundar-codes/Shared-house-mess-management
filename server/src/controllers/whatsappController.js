@@ -1,5 +1,6 @@
 const whatsappService = require('../services/whatsappService');
 const whatsappCloud = require('../services/whatsappCloud');
+const smsService = require('../services/smsService');
 
 async function getDashboard(req, res, next) {
     try {
@@ -261,12 +262,50 @@ async function retryAutomationDeliveries(req, res, next) {
     }
 }
 
+async function getSmsDrafts(req, res, next) {
+    try {
+        const message = req.query.message || '';
+        const drafts = await smsService.listSmsDraftsForHousehold(req.user.householdId, message);
+        res.status(200).json({
+            smsGatewayConfigured: smsService.isSmsGatewayConfigured(),
+            drafts
+        });
+    } catch (err) {
+        next(err);
+    }
+}
+
+async function updateMySmsConsent(req, res, next) {
+    try {
+        const { smsConsent, smsOptedOut } = req.body || {};
+        const updated = await smsService.updateMemberSmsConsent(req.user.householdId, req.user.id, {
+            smsConsent,
+            smsOptedOut
+        });
+        res.status(200).json({ smsConsent: updated });
+    } catch (err) {
+        next(err);
+    }
+}
+
+async function retrySmsDeliveries(req, res, next) {
+    try {
+        const outcomes = await smsService.retryFailedSmsDeliveries(req.user.householdId);
+        res.status(200).json({ retried: outcomes.length, outcomes });
+    } catch (err) {
+        next(err);
+    }
+}
+
 module.exports = {
     getMyConsent,
     updateMyConsent,
     getAutomationDashboard,
     updateAutomationSettings,
     retryAutomationDeliveries,
+    getSmsDrafts,
+    updateMySmsConsent,
+    retrySmsDeliveries,
     getDashboard,
     getMembers,
     updateMemberPhone,
