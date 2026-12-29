@@ -51,28 +51,66 @@ async function checkOverlapForMember(client, householdId, userId, startDate, end
     };
   }
 
-  // 2. Check FINALIZED monthly/cycle bills overlap (period_end is exclusive)
+  // 2. Check monthly/cycle bills overlap (OPEN, REOPENED, FINALIZED), including legacy billing_month rows
   const billOverlap = await client.query(
-    `SELECT id, billing_month, TO_CHAR(period_start, 'YYYY-MM-DD') AS period_start,
-            TO_CHAR(period_end, 'YYYY-MM-DD') AS period_end
+    `SELECT id, billing_month, status, paid_amount_paise, total_amount_paise,
+            TO_CHAR(COALESCE(period_start, TO_DATE(billing_month || '-01', 'YYYY-MM-DD')), 'YYYY-MM-DD') AS eff_start,
+            TO_CHAR((COALESCE(period_end, (TO_DATE(billing_month || '-01', 'YYYY-MM-DD') + INTERVAL '1 month')::date) - INTERVAL '1 day')::date, 'YYYY-MM-DD') AS eff_end,
+            TO_CHAR(COALESCE(period_end, (TO_DATE(billing_month || '-01', 'YYYY-MM-DD') + INTERVAL '1 month')::date), 'YYYY-MM-DD') AS eff_end_excl
      FROM bills
      WHERE household_id = $1 AND user_id = $2
-       AND status = 'FINALIZED'
-       AND period_start IS NOT NULL AND period_end IS NOT NULL
-       AND period_start <= $4::date AND (period_end - INTERVAL '1 day')::date >= $3::date
-     LIMIT 1`,
+       AND status IN ('OPEN', 'REOPENED', 'FINALIZED')
+       AND COALESCE(period_start, TO_DATE(billing_month || '-01', 'YYYY-MM-DD')) <= $4::date
+       AND (COALESCE(period_end, (TO_DATE(billing_month || '-01', 'YYYY-MM-DD') + INTERVAL '1 month')::date) - INTERVAL '1 day')::date >= $3::date
+     FOR UPDATE`,
     [householdId, userId, startDate, endDate]
   );
-  if (billOverlap.rows.length > 0) {
-    const row = billOverlap.rows[0];
-    return {
-      hasOverlap: true,
-      overlapSource: 'FINALIZED_BILL',
-      overlapReason: `Overlaps finalized bill #${row.id} (${row.period_start} to ${row.period_end})`
-    };
+
+  const reconcilableOpenBills = [];
+  for (const row of billOverlap.rows) {
+    if (row.status === 'FINALIZED' || Number(row.paid_amount_paise || 0) > 0) {
+      return {
+        hasOverlap: true,
+        overlapSource: 'PROTECTED_BILL',
+        overlapReason: `Overlaps ${row.status === 'FINALIZED' ? 'finalized' : 'partially paid'} bill #${row.id} (${row.eff_start} to ${row.eff_end})`,
+        reconcilableOpenBills: []
+      };
+    }
+    reconcilableOpenBills.push(row);
   }
 
-  return { hasOverlap: false, overlapSource: null, overlapReason: null };
+  return {
+    hasOverlap: false,
+    overlapSource: reconcilableOpenBills.length > 0 ? 'UNPAID_OPEN_BILL_RECONCILE' : null,
+    overlapReason: null,
+    reconcilableOpenBills
+  };
+}
+
+async function reconcileUnpaidOpenBills(client, householdId, userId, openBills) {
+  for (const bill of openBills) {
+    const bd = await billingService.calculateIntervalBreakdown(
+      householdId,
+      userId,
+      bill.eff_start,
+      bill.eff_end_excl,
+      client,
+      { excludeCustomInvoicedDays: true }
+    );
+    await client.query(
+      `UPDATE bills
+       SET total_amount_paise = $1,
+           snapshot_data = COALESCE(snapshot_data, '{}'::jsonb) || jsonb_build_object(
+             'reconciledAt', to_jsonb(NOW()::text),
+             'customInvoicedDays', to_jsonb($2::int),
+             'chargeableDays', to_jsonb($3::int),
+             'dailyBreakdown', $4::jsonb
+           ),
+           updated_at = NOW()
+       WHERE id = $5 AND status IN ('OPEN', 'REOPENED') AND paid_amount_paise = 0`,
+      [bd.totalPaise, bd.customInvoicedDays || 0, bd.chargeableDays, JSON.stringify(bd.dailyBreakdown), bill.id]
+    );
+  }
 }
 
 /**
@@ -212,9 +250,9 @@ async function createCustomInvoices(householdId, { userId = 'ALL', startDate, en
     const created = [];
 
     for (const member of members) {
-      // Serialize concurrent invoice creation per (household, member) to prevent partial-overlap races
+      // Serialize concurrent invoice/monthly billing per (household, member)
       await client.query(
-        `SELECT pg_advisory_xact_lock(hashtext('custom_invoice:' || $1::text || ':' || $2::text))`,
+        `SELECT pg_advisory_xact_lock(hashtext('billing_member:' || $1::text || ':' || $2::text))`,
         [householdId, member.id]
       );
 
@@ -262,8 +300,13 @@ async function createCustomInvoices(householdId, { userId = 'ALL', startDate, en
 
       created.push({
         ...insRes.rows[0],
-        userName: member.name
+        userName: member.name,
+        reconciledOpenBillIds: (overlap.reconcilableOpenBills || []).map(b => b.id)
       });
+
+      if (overlap.reconcilableOpenBills && overlap.reconcilableOpenBills.length > 0) {
+        await reconcileUnpaidOpenBills(client, householdId, member.id, overlap.reconcilableOpenBills);
+      }
     }
 
     await client.query('COMMIT');

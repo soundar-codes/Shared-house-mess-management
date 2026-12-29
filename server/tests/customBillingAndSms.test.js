@@ -226,4 +226,124 @@ describe('Custom Automatic Billing & SMS Integration', () => {
     const suppressedCount = [s1, s2].filter(x => x.duplicateSuppressed).length;
     expect(suppressedCount).toBe(1);
   });
+
+  test('Legacy unpaid OPEN bill is safely reconciled on custom 10-day invoice, while partially paid OPEN bill is protected (409)', async () => {
+    // 1. Insert legacy OPEN unpaid bill for 2025-08 (period_start IS NULL)
+    const openBillRes = await db.query(
+      `INSERT INTO bills (household_id, user_id, billing_month, total_amount_paise, paid_amount_paise, status)
+       VALUES (1, 'user_soundar', '2025-08', 403000, 0, 'OPEN')
+       RETURNING id, total_amount_paise`
+    );
+    const openBillId = openBillRes.rows[0].id;
+
+    // 2. Insert partially paid OPEN bill for 2025-09 for user_sanjay
+    const paidBillRes = await db.query(
+      `INSERT INTO bills (household_id, user_id, billing_month, period_start, period_end, total_amount_paise, paid_amount_paise, status)
+       VALUES (1, 'user_sanjay', '2025-09', '2025-09-01', '2025-10-01', 390000, 50000, 'OPEN')
+       RETURNING id`
+    );
+    const paidBillId = paidBillRes.rows[0].id;
+
+    try {
+      // Creating 10-day custom invoice on 2025-08-01..2025-08-10 succeeds & reconciles legacy open bill
+      const invRes = await request(app)
+        .post('/api/v1/billing/custom-invoices')
+        .set('Cookie', adminCookie)
+        .send({ userId: 'user_soundar', startDate: '2025-08-01', endDate: '2025-08-10', presetType: 'DAYS_10', finalize: true });
+      expect(invRes.status).toBe(201);
+      expect(invRes.body.invoices[0].reconciledOpenBillIds).toContain(openBillId);
+
+      const updatedOpen = await db.query('SELECT total_amount_paise, snapshot_data FROM bills WHERE id = $1', [openBillId]);
+      expect(updatedOpen.rows[0].total_amount_paise).toBeLessThan(403000);
+      expect(updatedOpen.rows[0].snapshot_data.customInvoicedDays).toBe(10);
+
+      // Creating overlapping custom invoice against partially paid OPEN bill is blocked (409)
+      const blockedPaid = await request(app)
+        .post('/api/v1/billing/custom-invoices')
+        .set('Cookie', adminCookie)
+        .send({ userId: 'user_sanjay', startDate: '2025-09-01', endDate: '2025-09-10', presetType: 'DAYS_10', finalize: false });
+      expect(blockedPaid.status).toBe(409);
+    } finally {
+      await db.query('DELETE FROM bills WHERE id = ANY($1::int[])', [[openBillId, paidBillId]]);
+    }
+  });
+
+  test('Simultaneous custom 10-day invoice and monthly bill generation never double-charges the same dates', async () => {
+    const billingService = require('../src/services/billingService');
+    const [customRes, monthlyRes] = await Promise.all([
+      request(app)
+        .post('/api/v1/billing/custom-invoices')
+        .set('Cookie', adminCookie)
+        .send({ userId: 'user_mukesh', startDate: '2025-10-01', endDate: '2025-10-10', presetType: 'DAYS_10', finalize: true }),
+      billingService.generateMonthlyBills(1, '2025-10', { id: 'user_soundar', role: 'ADMIN' })
+    ]);
+
+    expect(customRes.status).toBe(201);
+    const mukeshMonthly = await db.query(
+      `SELECT id, total_amount_paise, snapshot_data FROM bills WHERE household_id = 1 AND user_id = 'user_mukesh' AND billing_month = '2025-10'`
+    );
+    try {
+      expect(mukeshMonthly.rows.length).toBe(1);
+      expect(mukeshMonthly.rows[0].snapshot_data.customInvoicedDays).toBe(10);
+    } finally {
+      await db.query(`DELETE FROM bills WHERE household_id = 1 AND billing_month = '2025-10'`);
+    }
+  });
+
+  test('whatsappService.resolveRecipients enforces INDIVIDUAL, MULTIPLE, ignore conflicting includeGroup, and payment owner privacy', async () => {
+    const whatsappService = require('../src/services/whatsappService');
+
+    // 1. INDIVIDUAL ignores conflicting includeGroup: true and requires 1 active member
+    const ind = await whatsappService.resolveRecipients(1, {
+      recipientMode: 'INDIVIDUAL',
+      recipientUserIds: ['user_sanjay'],
+      includeGroup: true,
+      notificationType: 'CUSTOM_ANNOUNCEMENT'
+    });
+    expect(ind.includeGroup).toBe(false);
+    expect(ind.selectedRecipients).toHaveLength(1);
+
+    await expect(
+      whatsappService.resolveRecipients(1, {
+        recipientMode: 'INDIVIDUAL',
+        recipientUserIds: ['user_sanjay', 'user_mukesh'],
+        notificationType: 'CUSTOM_ANNOUNCEMENT'
+      })
+    ).rejects.toThrow(/exactly one active/i);
+
+    // 2. MULTIPLE ignores conflicting includeGroup: true
+    const mult = await whatsappService.resolveRecipients(1, {
+      recipientMode: 'MULTIPLE',
+      recipientUserIds: ['user_sanjay', 'user_mukesh'],
+      includeGroup: true,
+      notificationType: 'CUSTOM_ANNOUNCEMENT'
+    });
+    expect(mult.includeGroup).toBe(false);
+    expect(mult.selectedRecipients.map(r => r.userId).sort()).toEqual(['user_mukesh', 'user_sanjay']);
+
+    // 3. PAYMENT_RECEIVED restricts to actual payment owner
+    const bRes = await db.query(
+      `INSERT INTO bills (household_id, user_id, billing_month, total_amount_paise, paid_amount_paise, status)
+       VALUES (1, 'user_sanjay', '2025-11', 130000, 50000, 'OPEN') RETURNING id`
+    );
+    const pRes = await db.query(
+      `INSERT INTO payments (bill_id, amount_paise, idempotency_key, status)
+       VALUES ($1, 50000, $2, 'VALID') RETURNING id`,
+      [bRes.rows[0].id, `test_owner_${Date.now()}`]
+    );
+    try {
+      await expect(
+        whatsappService.resolveRecipients(1, {
+          recipientMode: 'INDIVIDUAL',
+          recipientUserIds: ['user_mukesh'],
+          notificationType: 'PAYMENT_RECEIVED',
+          relatedEntityType: 'PAYMENT',
+          relatedEntityId: String(pRes.rows[0].id)
+        })
+      ).rejects.toThrow(/actual payment owner/i);
+    } finally {
+      await db.query('DELETE FROM payments WHERE id = $1', [pRes.rows[0].id]);
+      await db.query('DELETE FROM bills WHERE id = $1', [bRes.rows[0].id]);
+    }
+  });
 });

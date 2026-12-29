@@ -12,7 +12,8 @@ import {
   getTypeLabel,
   buildClientClickToChatUrl,
   buildWhatsAppShareUrl,
-  buildSmsDraftUrl
+  buildSmsDraftUrl,
+  deduplicateSmsMembers
 } from '../utils/whatsappClientUtils';
 import './WhatsAppNotificationModal.css';
 
@@ -252,14 +253,9 @@ export default function WhatsAppNotificationModal({
     }
   };
 
-  const handleOpenGroup = async (groupAction) => {
+  const handleOpenGroup = async (_groupAction) => {
     setError(null);
     const shareUrl = buildWhatsAppShareUrl(messageContent);
-    try {
-      await copyTextToClipboard(messageContent);
-    } catch {
-      // Clipboard optional; shareUrl already carries full prefilled message
-    }
     window.open(shareUrl, '_blank', 'noopener,noreferrer');
     try {
       let targetNotif = current;
@@ -517,15 +513,13 @@ export default function WhatsAppNotificationModal({
               </div>
             )}
 
-            {recipientMode === 'GROUP' && members.filter(m => m.isActive && m.whatsappPhone).length > 0 && (
+            {!isCancelled && recipientMode === 'GROUP' && deduplicateSmsMembers(members).length > 0 && (
               <div style={{ marginTop: '0.65rem', paddingTop: '0.65rem', borderTop: '1px dashed var(--color-border)' }}>
                 <div style={{ fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.4rem' }}>
                   📱 Separate SMS Drafts (Eligible Household Members)
                 </div>
                 <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
-                  {members
-                    .filter(m => m.isActive && m.whatsappPhone)
-                    .map(m => {
+                  {deduplicateSmsMembers(members).map(m => {
                       const personalized = messageContent.includes('{member_name}')
                         ? messageContent.replace(/\{member_name\}/g, m.name)
                         : messageContent;
@@ -563,12 +557,11 @@ export default function WhatsAppNotificationModal({
                       >
                         Open WhatsApp Chat
                       </Button>
-                      {act.smsUrl && (
+                      {!isCancelled && act.smsUrl && !memberInfoMap.get(act.userId)?.smsOptedOut && memberInfoMap.get(act.userId)?.isActive !== false && (
                         <a
                           href={act.smsUrl}
                           className="btn btn-secondary btn-sm"
                           style={{ display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}
-                          aria-disabled={isCancelled || !messageContent.trim()}
                         >
                           📱 Open SMS Draft
                         </a>

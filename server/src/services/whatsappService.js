@@ -155,7 +155,10 @@ async function ensureDefaultTemplates(householdId, client = db) {
 
 async function getMemberWhatsAppContacts(householdId, client = db) {
     const res = await client.query(
-        `SELECT u.id, u.name, u.whatsapp_phone, hm.role, hm.is_active
+        `SELECT u.id, u.name, u.whatsapp_phone, hm.role, hm.is_active,
+                COALESCE(u.sms_consent, FALSE) AS sms_consent,
+                COALESCE(u.sms_opted_out, FALSE) AS sms_opted_out,
+                COALESCE(u.sms_phone_verified, FALSE) AS sms_phone_verified
          FROM household_memberships hm
          JOIN users u ON hm.user_id = u.id
          WHERE hm.household_id = $1
@@ -168,7 +171,10 @@ async function getMemberWhatsAppContacts(householdId, client = db) {
         role: r.role,
         isActive: Boolean(r.is_active),
         whatsappPhone: r.whatsapp_phone || null,
-        hasPhone: Boolean(r.whatsapp_phone)
+        hasPhone: Boolean(r.whatsapp_phone),
+        smsConsent: Boolean(r.sms_consent),
+        smsOptedOut: Boolean(r.sms_opted_out),
+        smsPhoneVerified: Boolean(r.sms_phone_verified)
     }));
 }
 
@@ -433,7 +439,27 @@ async function resetTemplate(householdId, notificationType, actingUser) {
 /**
  * Validates and resolves selected recipients against actual household members and group option.
  */
-async function resolveRecipients(householdId, { recipientMode, recipientUserIds = [], includeGroup = false }, client = db) {
+const PERSONAL_NOTIFICATION_TYPES = ['PAYMENT_RECEIVED', 'LEAVE_CREATED', 'LEAVE_UPDATED', 'LEAVE_CANCELLED'];
+
+async function resolvePaymentOwnerId(householdId, relatedEntityType, relatedEntityId, client = db) {
+    if (relatedEntityType !== 'PAYMENT' || !relatedEntityId) return null;
+    const pid = parseInt(relatedEntityId, 10);
+    if (isNaN(pid)) return null;
+    const res = await client.query(
+        `SELECT b.user_id
+         FROM payments p
+         JOIN bills b ON p.bill_id = b.id
+         WHERE p.id = $1 AND b.household_id = $2`,
+        [pid, householdId]
+    );
+    return res.rows[0]?.user_id || null;
+}
+
+async function resolveRecipients(
+    householdId,
+    { recipientMode, recipientUserIds = [], includeGroup = false, notificationType = null, relatedEntityType = null, relatedEntityId = null },
+    client = db
+) {
     if (!RECIPIENT_MODES.includes(recipientMode)) {
         const err = new Error(`Invalid recipient mode: ${recipientMode}`);
         err.status = 400;
@@ -442,14 +468,22 @@ async function resolveRecipients(householdId, { recipientMode, recipientUserIds 
 
     const members = await getMemberWhatsAppContacts(householdId, client);
     const memberMap = new Map(members.map(m => [m.userId, m]));
+    const isPersonalType = PERSONAL_NOTIFICATION_TYPES.includes(notificationType);
 
-    let finalIncludeGroup = Boolean(includeGroup);
+    if (isPersonalType && (recipientMode === 'GROUP' || recipientMode === 'GROUP_AND_INDIVIDUALS')) {
+        const err = new Error(`Personal notification type ${notificationType} cannot target common group.`);
+        err.status = 400;
+        throw err;
+    }
+
+    let finalIncludeGroup = false;
     let targetIds = [];
 
     if (recipientMode === 'GROUP') {
         finalIncludeGroup = true;
         targetIds = [];
     } else if (recipientMode === 'ALL') {
+        finalIncludeGroup = false;
         targetIds = members.filter(m => m.isActive).map(m => m.userId);
     } else if (recipientMode === 'GROUP_AND_INDIVIDUALS') {
         finalIncludeGroup = true;
@@ -457,18 +491,45 @@ async function resolveRecipients(householdId, { recipientMode, recipientUserIds 
         if (targetIds.length === 0) {
             targetIds = members.filter(m => m.isActive).map(m => m.userId);
         }
+    } else if (recipientMode === 'INDIVIDUAL') {
+        // Strictly ignore conflicting includeGroup flags and require exactly 1 active member
+        finalIncludeGroup = false;
+        targetIds = Array.isArray(recipientUserIds) ? recipientUserIds : [];
     } else {
-        // INDIVIDUAL or MULTIPLE
+        // MULTIPLE: explicitly selected members only, never includeGroup
+        finalIncludeGroup = false;
         targetIds = Array.isArray(recipientUserIds) ? recipientUserIds : [];
     }
 
     const uniqueIds = Array.from(new Set(targetIds.filter(Boolean)));
-    const selectedRecipients = [];
+    if (recipientMode === 'INDIVIDUAL' && uniqueIds.length !== 1) {
+        const err = new Error('INDIVIDUAL recipient mode requires exactly one active household member.');
+        err.status = 400;
+        throw err;
+    }
 
+    // Payment receipt privacy: restrict to the actual payment owner
+    if (notificationType === 'PAYMENT_RECEIVED') {
+        const paymentOwnerId = await resolvePaymentOwnerId(householdId, relatedEntityType, relatedEntityId, client);
+        if (paymentOwnerId) {
+            if (uniqueIds.length !== 1 || uniqueIds[0] !== paymentOwnerId) {
+                const err = new Error('Payment receipt notifications can only be sent to the actual payment owner.');
+                err.status = 403;
+                throw err;
+            }
+        }
+    }
+
+    const selectedRecipients = [];
     for (const uId of uniqueIds) {
         const member = memberMap.get(uId);
         if (!member) {
             const err = new Error(`Recipient '${uId}' is not a valid member of this household.`);
+            err.status = 400;
+            throw err;
+        }
+        if (!member.isActive) {
+            const err = new Error(`Recipient '${member.name}' is inactive and cannot receive notifications.`);
             err.status = 400;
             throw err;
         }
@@ -831,7 +892,11 @@ async function createNotificationRecord(householdId, payload, actingUser, { allo
             }
         }
 
-        const resolved = await resolveRecipients(householdId, { recipientMode, recipientUserIds, includeGroup }, client);
+        const resolved = await resolveRecipients(
+            householdId,
+            { recipientMode, recipientUserIds, includeGroup, notificationType, relatedEntityType, relatedEntityId },
+            client
+        );
         const unresolved = extractPlaceholders(messageContent);
         const enrichedMetadata = {
             ...metadata,
@@ -948,7 +1013,10 @@ async function updateNotificationRecord(householdId, notificationId, updates, ac
                     recipientUserIds: updates.recipientUserIds !== undefined
                         ? updates.recipientUserIds
                         : (Array.isArray(current.selected_recipients) ? current.selected_recipients.map(r => r.userId) : []),
-                    includeGroup: updates.includeGroup !== undefined ? updates.includeGroup : current.include_group
+                    includeGroup: updates.includeGroup !== undefined ? updates.includeGroup : current.include_group,
+                    notificationType: current.notification_type,
+                    relatedEntityType: current.related_entity_type,
+                    relatedEntityId: current.related_entity_id
                 },
                 client
             );

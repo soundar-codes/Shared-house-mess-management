@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildClientClickToChatUrl, buildWhatsAppShareUrl, buildSmsDraftUrl } from './whatsappClientUtils';
+import { buildClientClickToChatUrl, buildWhatsAppShareUrl, buildSmsDraftUrl, deduplicateSmsMembers } from './whatsappClientUtils';
 import { shiftKolkataDate, getMonthStartKolkata } from './foodRules';
 
 describe('WhatsApp & SMS Multilingual URL Encoding + IST Date Helpers', () => {
@@ -32,5 +32,16 @@ describe('WhatsApp & SMS Multilingual URL Encoding + IST Date Helpers', () => {
     expect(shiftKolkataDate('2026-12-28', -13)).toBe('2026-12-15');
     expect(shiftKolkataDate('2026-12-28', 1)).toBe('2026-12-29');
     expect(getMonthStartKolkata('2026-12-28')).toBe('2026-12-01');
+  });
+
+  it('deduplicates normalized phone numbers and excludes opted-out or inactive members for SMS drafts', () => {
+    const result = deduplicateSmsMembers([
+      { userId: 'u1', name: 'Soundar', isActive: true, smsOptedOut: false, whatsappPhone: '9876543210' },
+      { userId: 'u2', name: 'Duplicate', isActive: true, smsOptedOut: false, whatsappPhone: '+91 98765 43210' },
+      { userId: 'u3', name: 'OptedOut', isActive: true, smsOptedOut: true, whatsappPhone: '9876543211' },
+      { userId: 'u4', name: 'Inactive', isActive: false, smsOptedOut: false, whatsappPhone: '9876543212' },
+      { userId: 'u5', name: 'Sanjay', isActive: true, smsOptedOut: false, whatsappPhone: '9876543213' }
+    ]);
+    expect(result.map(m => m.userId)).toEqual(['u1', 'u5']);
   });
 });

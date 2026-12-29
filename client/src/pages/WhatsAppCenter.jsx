@@ -18,7 +18,8 @@ import {
   copyTextToClipboard,
   getTypeLabel,
   buildWhatsAppShareUrl,
-  buildSmsDraftUrl
+  buildSmsDraftUrl,
+  deduplicateSmsMembers
 } from '../utils/whatsappClientUtils';
 import './WhatsAppCenter.css';
 
@@ -344,11 +345,6 @@ export default function WhatsAppCenter() {
 
   const handleOpenGroupLink = async (notif, _groupAction) => {
     const shareUrl = buildWhatsAppShareUrl(notif.messageContent);
-    try {
-      await copyTextToClipboard(notif.messageContent);
-    } catch {
-      // Clipboard optional; shareUrl carries full prefilled message
-    }
     window.open(shareUrl, '_blank', 'noopener,noreferrer');
     try {
       const res = await apiFetch(`/api/v1/whatsapp/notifications/${notif.id}/open`, {
@@ -807,15 +803,15 @@ export default function WhatsAppCenter() {
                         </div>
                       )}
 
-                      {activePreparedNotification.actions?.groupAction?.enabled && members.filter(m => m.isActive && m.whatsappPhone).length > 0 && (
+                      {activePreparedNotification.status !== 'CANCELLED' &&
+                        activePreparedNotification.actions?.groupAction?.enabled &&
+                        deduplicateSmsMembers(members).length > 0 && (
                         <div style={{ marginTop: '0.5rem', paddingTop: '0.5rem', borderTop: '1px dashed var(--color-border)' }}>
                           <div style={{ fontSize: '0.8rem', fontWeight: 600, marginBottom: '0.35rem' }}>
                             📱 Separate SMS Drafts (Eligible Household Members)
                           </div>
                           <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
-                            {members
-                              .filter(m => m.isActive && m.whatsappPhone)
-                              .map(m => {
+                            {deduplicateSmsMembers(members).map(m => {
                                 const msg = activePreparedNotification.messageContent?.includes('{member_name}')
                                   ? activePreparedNotification.messageContent.replace(/\{member_name\}/g, m.name)
                                   : activePreparedNotification.messageContent;
@@ -851,13 +847,17 @@ export default function WhatsAppCenter() {
                               >
                                 Open WhatsApp Chat
                               </Button>
-                              <a
-                                href={buildSmsDraftUrl(act.phone, activePreparedNotification.messageContent)}
-                                className="btn btn-secondary btn-sm"
-                                style={{ display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}
-                              >
-                                📱 Open SMS Draft
-                              </a>
+                              {activePreparedNotification.status !== 'CANCELLED' &&
+                                !members.find(m => m.userId === act.userId)?.smsOptedOut &&
+                                members.find(m => m.userId === act.userId)?.isActive !== false && (
+                                <a
+                                  href={buildSmsDraftUrl(act.phone, activePreparedNotification.messageContent)}
+                                  className="btn btn-secondary btn-sm"
+                                  style={{ display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}
+                                >
+                                  📱 Open SMS Draft
+                                </a>
+                              )}
                             </div>
                           ) : (
                             <Button type="button" variant="secondary" onClick={() => setActiveTab('contacts')}>

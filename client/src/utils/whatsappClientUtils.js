@@ -97,10 +97,15 @@ export function getTypeLabel(type) {
   return found ? `${found.icon} ${found.label}` : type;
 }
 
-export function buildClientClickToChatUrl(phone, message) {
+export function normalizePhoneDigits(phone) {
   const digits = String(phone || '').replace(/\D/g, '');
   if (!digits) return null;
-  const normalizedDigits = digits.length === 10 ? `91${digits}` : digits;
+  return digits.length === 10 ? `91${digits}` : digits;
+}
+
+export function buildClientClickToChatUrl(phone, message) {
+  const normalizedDigits = normalizePhoneDigits(phone);
+  if (!normalizedDigits) return null;
   return `https://wa.me/${normalizedDigits}?text=${encodeURIComponent(message || '')}`;
 }
 
@@ -109,8 +114,20 @@ export function buildWhatsAppShareUrl(message) {
 }
 
 export function buildSmsDraftUrl(phone, message) {
-  const digits = String(phone || '').replace(/\D/g, '');
-  if (!digits) return null;
-  const normalizedDigits = digits.length === 10 ? `91${digits}` : digits;
+  const normalizedDigits = normalizePhoneDigits(phone);
+  if (!normalizedDigits) return null;
   return `sms:+${normalizedDigits}?body=${encodeURIComponent(message || '')}`;
+}
+
+export function deduplicateSmsMembers(members = []) {
+  const seenPhones = new Set();
+  const eligible = [];
+  for (const m of members) {
+    if (!m || !m.isActive || m.smsOptedOut) continue;
+    const normalized = normalizePhoneDigits(m.whatsappPhone || m.phone);
+    if (!normalized || seenPhones.has(normalized)) continue;
+    seenPhones.add(normalized);
+    eligible.push({ ...m, normalizedPhone: normalized });
+  }
+  return eligible;
 }

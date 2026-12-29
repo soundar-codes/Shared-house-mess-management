@@ -423,6 +423,11 @@ async function generateMonthlyBills(householdId, billingMonth, actingUser, optio
         const results = [];
 
         for (const member of members) {
+            await client.query(
+                `SELECT pg_advisory_xact_lock(hashtext('billing_member:' || $1::text || ':' || $2::text))`,
+                [householdId, member.id]
+            );
+
             let periodStart;
             let periodEnd;
             let cycleIndex = null;
@@ -1353,6 +1358,11 @@ async function runAutomaticBillingCheck(options = {}) {
                     const memberClient = await db.pool.connect();
                     try {
                         await memberClient.query('BEGIN');
+
+                        await memberClient.query(
+                            `SELECT pg_advisory_xact_lock(hashtext('billing_member:' || $1::text || ':' || $2::text))`,
+                            [householdId, member.id]
+                        );
 
                         // Check existing bill
                         const existingBillRes = await memberClient.query(
