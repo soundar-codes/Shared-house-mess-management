@@ -52,4 +52,33 @@ describe('Auth Cookie, Caching & Stale Cookie Override Prevention', () => {
       .set('Cookie', validCookiePair);
     expect(meAfter.status).toBe(401);
   });
+
+  test('Logging in as User B while holding a valid User A cookie revokes User A session and resolves User B', async () => {
+    const loginA = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ userId: 'Soundar', password: 'TestSoundar#2026' });
+    expect(loginA.status).toBe(200);
+    const cookieA = (loginA.headers['set-cookie'] || []).find(c => c.startsWith('session_token=')).split(';')[0];
+
+    // Login as Sanjay while sending User A's valid cookie
+    const loginB = await request(app)
+      .post('/api/v1/auth/login')
+      .set('Cookie', cookieA)
+      .send({ userId: 'Sanjay', password: 'TestSanjay#2026' });
+    expect(loginB.status).toBe(200);
+    const cookieB = (loginB.headers['set-cookie'] || []).find(c => c.startsWith('session_token=')).split(';')[0];
+
+    // Even if both cookies are sent (e.g. cookieA first, cookieB second), /auth/me must return Sanjay (user_sanjay)
+    const meBoth = await request(app)
+      .get('/api/v1/auth/me')
+      .set('Cookie', `${cookieA}; ${cookieB}`);
+    expect(meBoth.status).toBe(200);
+    expect(meBoth.body.user.id).toBe('user_sanjay');
+
+    // And cookieA alone is now revoked
+    const meAOnly = await request(app)
+      .get('/api/v1/auth/me')
+      .set('Cookie', cookieA);
+    expect(meAOnly.status).toBe(401);
+  });
 });

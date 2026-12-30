@@ -24,6 +24,12 @@ async function login(req, res, next) {
             return res.status(401).json({ error: { message: 'Invalid user or password', status: 401 } });
         }
 
+        // Revoke any prior session tokens sent on this login request so stale/other-user cookies cannot linger
+        const priorTokens = extractSessionTokens(req);
+        for (const oldToken of priorTokens) {
+            await authService.revokeSession(oldToken);
+        }
+
         const session = await authService.createSession(user.id);
 
         res.cookie(SESSION_COOKIE_NAME, session.token, getSessionCookieOptions(session.expiresAt));
