@@ -72,6 +72,17 @@ export default async function handler(req, res) {
       res.setHeader('Content-Disposition', disposition);
     }
 
+    const isAuthRoute = rawUrl.includes('/api/v1/auth/');
+    const upstreamCacheControl = upstream.headers.get('cache-control');
+    if (isAuthRoute || upstreamCacheControl?.includes('no-store')) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+      res.setHeader('Vary', 'Cookie');
+    } else if (upstreamCacheControl) {
+      res.setHeader('Cache-Control', upstreamCacheControl);
+    }
+
     const setCookies = typeof upstream.headers.getSetCookie === 'function'
       ? upstream.headers.getSetCookie()
       : (upstream.headers.get('set-cookie') ? [upstream.headers.get('set-cookie')] : []);

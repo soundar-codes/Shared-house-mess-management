@@ -14,7 +14,7 @@ export default function Login() {
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
-  const { loginUser, isAuthenticated, loading: authLoading } = useAuth();
+  const { loginUser, checkAuth, isAuthenticated, loading: authLoading } = useAuth();
   
   const from = location.state?.from?.pathname || '/';
 
@@ -43,20 +43,25 @@ export default function Login() {
     try {
       const response = await apiFetch('/api/v1/auth/login', {
         method: 'POST',
+        cache: 'no-store',
         headers: {
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({ userId, password })
       });
-      
+
       if (!response.ok) {
         const data = await response.json();
         setError(data?.error?.message || 'Authentication failed.');
       } else {
         const data = await response.json();
-        // Update AuthContext
-        loginUser(data.user);
-        // We successfully logged in
+        // Verify session cookie via GET /api/v1/auth/me before navigating
+        const verifiedUser = typeof checkAuth === 'function' ? await checkAuth() : data.user;
+        if (!verifiedUser) {
+          setError('Session cookie could not be verified. Please ensure cookies are enabled and try again.');
+          return;
+        }
+        loginUser(verifiedUser);
         navigate(from, { replace: true });
       }
     } catch {
